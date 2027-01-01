@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+export const dynamic = "force-dynamic";
+
 export interface LeaderboardEntry {
   id: string;
   playerName: string;

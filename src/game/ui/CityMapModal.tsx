@@ -11,6 +11,7 @@ import { findIndiaGateRoute, useIndiaGateOsmData } from "@/game/world/osm/indiaG
 import { findOldDelhiRoute, useOldDelhiOsmData } from "@/game/world/osm/oldDelhiMapData";
 import { useDistrictOsmData } from "@/game/world/osm/districtLoader";
 import { soundEngine } from "@/game/audio/soundEngine";
+import { mpNetRef, useMultiplayerStore } from "@/multiplayer/socketClient";
 
 export const CityMapModal: React.FC = () => {
   const activeModal = useGameStore((s) => s.activeModal);
@@ -28,6 +29,9 @@ export const CityMapModal: React.FC = () => {
   const osmData = useCpOsmData();
   const igData = useIndiaGateOsmData();
   const odData = useOldDelhiOsmData();
+  const mpRoom = useMultiplayerStore((s) => s.room);
+  const mpMatch = useMultiplayerStore((s) => s.match);
+  const mpPlayerId = useMultiplayerStore((s) => s.playerId);
   const kbData = useDistrictOsmData("karol-bagh");
   const rgData = useDistrictOsmData("rajouri-garden");
   const hkData = useDistrictOsmData("hauz-khas");
@@ -41,7 +45,17 @@ export const CityMapModal: React.FC = () => {
   const headingDeg = (-telemetry.rotationY * 180) / Math.PI + 180;
 
   let activeTarget: { label: string; x: number; z: number } | null = selectedGoal;
-  if (mode === "passenger_showdown" && compSnap.active) {
+  if (mpRoom && mpMatch && mpRoom.mode === "passenger_showdown" && mpMatch.showdown) {
+    if (mpMatch.showdown.passengerStatus === "waiting") {
+      activeTarget = { label: `Pickup: ${mpMatch.showdown.passengerName}`, x: mpMatch.showdown.pickupPos[0], z: mpMatch.showdown.pickupPos[2] };
+    } else if (mpMatch.showdown.passengerStatus === "onboard") {
+      activeTarget = { label: `Drop-off: ${mpMatch.showdown.dropoffLabel}`, x: mpMatch.showdown.dropoffPos[0], z: mpMatch.showdown.dropoffPos[2] };
+    }
+  } else if (mpRoom && mpMatch && mpRoom.mode === "dash_race" && mpMatch.checkpoints.length) {
+    const me = mpRoom.players.find((p) => p.id === mpPlayerId);
+    const cp = mpMatch.checkpoints[Math.min(mpMatch.checkpoints.length - 1, me?.cpIdx ?? 0)];
+    activeTarget = { label: `CP ${cp.id}: ${cp.label}`, x: cp.pos[0], z: cp.pos[2] };
+  } else if (mode === "passenger_showdown" && compSnap.active) {
     if (compSnap.passengerStatus === "waiting") {
       activeTarget = { label: `Pickup: ${compSnap.passengerName}`, x: compSnap.pickupPos[0], z: compSnap.pickupPos[2] };
     } else if (compSnap.passengerStatus === "onboard") {
@@ -538,8 +552,26 @@ export const CityMapModal: React.FC = () => {
               );
             })()}
 
-            {/* Competitive 4 AI Rival Markers */}
-            {isCompetitive && compSnap.active && compSnap.competitors.filter((c) => !c.isPlayer).map((c) => {
+            {/* Connected Multiplayer Remote Auto Markers */}
+            {mpRoom && Array.from(mpNetRef.remoteBuffers.values()).map((rb) => {
+              const isCarrier = mpRoom.mode === "passenger_showdown" && mpMatch?.showdown?.passengerStatus === "onboard" && mpMatch.showdown.carrierId === rb.id;
+              return (
+                <g key={rb.id} transform={`translate(${rb.visX}, ${rb.visZ})`}>
+                  <circle
+                    r={isCarrier ? 10 : 7}
+                    fill={rb.bc}
+                    stroke={isCarrier ? "#FACC15" : "#FFFFFF"}
+                    strokeWidth={isCarrier ? 3 : 2}
+                  />
+                  <text y={-12} textAnchor="middle" fill={rb.bc} fontSize={12} fontWeight="bold">
+                    {rb.name}{isCarrier ? " ★" : ""}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Competitive 4 AI Rival Markers (Single-Player only) */}
+            {!mpRoom && isCompetitive && compSnap.active && compSnap.competitors.filter((c) => !c.isPlayer).map((c) => {
               const isCarrier = mode === "passenger_showdown" && compSnap.passengerStatus === "onboard" && compSnap.carrierId === c.id;
               const s = activeArenaMeta && activeArenaMeta.id !== "south_hub" ? 2.2 : 1.0;
               return (

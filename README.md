@@ -15,7 +15,7 @@ A 3D open-world Delhi auto-rickshaw driving game built with **Next.js 14**, **Re
   - **Passenger Showdown (5 Autos)** — Compete against 4 physics-driven AI rivals (`Raju`, `Bunty`, `Meera`, `Vikram`) for one shared passenger across any of the 7 Delhi districts, with safe-speed boarding (`≤23 km/h`), proximity snatching with Rapier line-of-sight wall checks, `5s` transfer protection, configurable pickup/snatch radii, and `1m Blitz` / `3m Match` timers.
   - **Dash Race (5 Autos)** — 8-checkpoint ordered road circuits across all 7 districts with route-progress ranking, live standings, and finish summaries.
   - **Sawaari Challenge & Kalesh Race** — Timed 5-minute ride target and classic circuit mode.
-  - **Online Multiplayer Rooms** — Socket.IO room codes (up to 8 players) powered by `server.mjs`.
+  - **Online Multiplayer Rooms** — Authoritative real-time Socket.IO backend (`server.mjs`, up to 8 players/room) with 20 Hz timestamped delta sync, smooth remote interpolation, persistent `playerId` reconnection, host migration, lobby ready/copy-code, synchronized `Passenger Showdown` (shared pickup/snatch/delivery) & `Dash Race` (`3-2-1` countdown + 8 ordered checkpoints).
 - **Full-Footprint Road Boundary & Collision System:** Spatially-indexed (`O(1)`) road corridor bounds, continuous painted yellow-black concrete curbs, park gateway bollards, smooth tangent curb sliding, and identical rules across the player, competitive AI bots, and city traffic.
 - **Asset-First 3D Pipeline:** Licensed local `.glb` vehicles, rigged humanoid characters (with seated drivers/riders on scooters, motorcycles, bicycles, autos & e-rickshaws), Indian trees, and street props.
 
@@ -28,12 +28,32 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### Production Build
+### Production Build & Real-Time Multiplayer Server
 
 ```bash
 npm run build
 npm start
 ```
+
+> `npm start` runs `node server.mjs`, serving **both** the Next.js app and the persistent Socket.IO WebSocket server on the same port (`PORT`, default `3000`). Health check: `GET /healthz`.
+
+### Environment Variables
+
+See [.env.example](.env.example):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3000` | Shared HTTP + WebSocket port |
+| `CORS_ORIGIN` | `*` | Comma-separated allowed Socket.IO origins in production |
+| `DATA_DIR` | `./data` | Leaderboard JSON storage directory |
+| `NEXT_PUBLIC_SOCKET_URL` | *(empty = same origin)* | Set only if hosting `server.mjs` on a separate domain |
+
+### Local Multi-Device Testing (Same Wi-Fi / LAN)
+
+1. Start the server: `npm run build && npm start` (binds to `0.0.0.0:3000`).
+2. Find your PC's LAN IP (`ipconfig` on Windows, e.g. `192.168.1.42`).
+3. Open `http://192.168.1.42:3000` on Device A and Device B (allow port `3000` through Windows Firewall if prompted).
+4. Create a room on Device A, share the 6-character code, join on Device B, and press **START MATCH**.
 
 ### Type-Check & Lint
 

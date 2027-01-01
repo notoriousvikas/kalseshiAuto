@@ -24,7 +24,7 @@ import { useGameStore } from "@/stores/useGameStore";
 import { CITY_HALF_SIZE, DISTRICTS } from "@/game/config/constants";
 import { RACE_CHECKPOINTS } from "@/game/config/platforms";
 import { soundEngine } from "@/game/audio/soundEngine";
-import { useMultiplayerStore } from "@/multiplayer/socketClient";
+import { useMultiplayerStore, mpNetRef } from "@/multiplayer/socketClient";
 
 export const GameHUD: React.FC = () => {
   const telemetry = useGameStore((s) => s.telemetry);
@@ -53,6 +53,8 @@ export const GameHUD: React.FC = () => {
   const cycleCamera = useGameStore((s) => s.cycleCamera);
   const setActiveModal = useGameStore((s) => s.setActiveModal);
   const mpRoom = useMultiplayerStore((s) => s.room);
+  const mpPlayerId = useMultiplayerStore((s) => s.playerId);
+  const mpMatch = useMultiplayerStore((s) => s.match);
   const osmData = useCpOsmData();
   const igData = useIndiaGateOsmData();
   const odData = useOldDelhiOsmData();
@@ -201,20 +203,31 @@ export const GameHUD: React.FC = () => {
 
           {/* Live Multiplayer Room Leaderboard */}
           {mpRoom && (
-            <div className="bg-rickshaw-navy/85 border border-rickshaw-teal/60 rounded-xl px-3 py-2 backdrop-blur-md w-fit min-w-[175px]">
+            <div className="bg-rickshaw-navy/85 border border-rickshaw-teal/60 rounded-xl px-3 py-2 backdrop-blur-md w-fit min-w-[185px]">
               <div className="flex items-center justify-between text-[10px] font-extrabold text-rickshaw-teal mb-1">
                 <span>ROOM {mpRoom.code}</span>
                 <span>{mpRoom.players.length}/{mpRoom.maxPlayers}</span>
               </div>
-              {[...mpRoom.players]
-                .sort((a, b) => b.earnings - a.earnings)
-                .slice(0, 4)
+              {(mpMatch?.standings ?? [...mpRoom.players].sort((a, b) => b.earnings - a.earnings))
+                .slice(0, 5)
                 .map((p, idx) => (
-                  <div key={p.id} className="flex justify-between text-[10px] text-white">
-                    <span className="truncate max-w-[100px]">
-                      {idx + 1}. {p.name}
+                  <div key={p.id} className="flex items-center justify-between gap-2 text-[10px] text-white">
+                    <span className="flex items-center gap-1.5 truncate max-w-[120px]">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: p.bodyColor }}
+                      />
+                      <span className="truncate">
+                        {idx + 1}. {p.name}{p.id === mpPlayerId ? "*" : ""}
+                      </span>
                     </span>
-                    <span className="text-rickshaw-yellow font-mono">₹{p.earnings}</span>
+                    <span className="text-rickshaw-yellow font-mono shrink-0">
+                      {mpRoom.mode === "dash_race"
+                        ? p.finishTimeSec !== null
+                          ? `${p.finishTimeSec.toFixed(1)}s`
+                          : `CP${p.cpIdx}/8`
+                        : `₹${p.earnings}`}
+                    </span>
                   </div>
                 ))}
             </div>
@@ -397,11 +410,24 @@ export const GameHUD: React.FC = () => {
                       </React.Fragment>
                     ))}
                   </div>
-                  {/* Active Ride, Race Checkpoint, or Competitive Showdown/Dash Target Dot */}
-                  {(activeRide || mode === "kalesh_race" || (isCompetitive && compSnap.active)) && (() => {
+                  {/* Active Ride, Race Checkpoint, or Competitive / MP Showdown/Dash Target Dot */}
+                  {(activeRide || mode === "kalesh_race" || (isCompetitive && compSnap.active) || (mpRoom && mpMatch)) && (() => {
                     let tPos: [number, number, number] | null = null;
                     let cls = "bg-rickshaw-yellow";
-                    if (mode === "passenger_showdown" && compSnap.active) {
+                    if (mpRoom && mpMatch && mpRoom.mode === "passenger_showdown" && mpMatch.showdown) {
+                      if (mpMatch.showdown.passengerStatus === "waiting") {
+                        tPos = mpMatch.showdown.pickupPos;
+                        cls = "bg-rickshaw-yellow";
+                      } else if (mpMatch.showdown.passengerStatus === "onboard") {
+                        tPos = mpMatch.showdown.dropoffPos;
+                        cls = "bg-emerald-400";
+                      }
+                    } else if (mpRoom && mpMatch && mpRoom.mode === "dash_race" && mpMatch.checkpoints.length) {
+                      const me = mpRoom.players.find((p) => p.id === mpPlayerId);
+                      const cp = mpMatch.checkpoints[Math.min(mpMatch.checkpoints.length - 1, me?.cpIdx ?? 0)];
+                      tPos = cp.pos;
+                      cls = "bg-rickshaw-orange";
+                    } else if (mode === "passenger_showdown" && compSnap.active) {
                       if (compSnap.passengerStatus === "waiting") {
                         tPos = compSnap.pickupPos;
                         cls = "bg-rickshaw-yellow";
@@ -432,8 +458,26 @@ export const GameHUD: React.FC = () => {
                       />
                     );
                   })()}
-                  {/* 4 AI Competitor Live Pins on Minimap */}
-                  {isCompetitive && compSnap.active && compSnap.competitors.filter((c) => !c.isPlayer).map((c) => {
+                  {/* Real Connected Remote Multiplayer Pins (live buffered positions!) */}
+                  {mpRoom && Array.from(mpNetRef.remoteBuffers.values()).map((rb) => {
+                    const rx = ((rb.visX + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
+                    const rz = ((rb.visZ + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
+                    const isCarrier = mpRoom.mode === "passenger_showdown" && mpMatch?.showdown?.passengerStatus === "onboard" && mpMatch.showdown.carrierId === rb.id;
+                    return (
+                      <div
+                        key={rb.id}
+                        className={`absolute rounded-full border ${isCarrier ? "w-3 h-3 -ml-1.5 -mt-1.5 border-rickshaw-yellow ring-1 ring-rickshaw-yellow" : "w-2.5 h-2.5 -ml-1.5 -mt-1.5 border-white"}`}
+                        style={{
+                          backgroundColor: rb.bc,
+                          left: `${Math.min(96, Math.max(4, rx))}%`,
+                          top: `${Math.min(96, Math.max(4, rz))}%`,
+                        }}
+                        title={rb.name}
+                      />
+                    );
+                  })}
+                  {/* 4 AI Competitor Live Pins on Minimap (Single-Player only) */}
+                  {!mpRoom && isCompetitive && compSnap.active && compSnap.competitors.filter((c) => !c.isPlayer).map((c) => {
                     const cx = ((c.x + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
                     const cz = ((c.z + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
                     const isCarrier = mode === "passenger_showdown" && compSnap.passengerStatus === "onboard" && compSnap.carrierId === c.id;

@@ -436,6 +436,7 @@ export const GameCanvas: React.FC = () => {
             <RideMarkers />
             <KaleshRace />
             <CompetitiveAutos playerRbRef={rickshawRbRef} />
+            <RemotePlayers />
             <DelhiMemeEvents />
             <DelhiTraffic isNight={timeOfDay === "night"} />
             <GameCamera
@@ -445,7 +446,6 @@ export const GameCanvas: React.FC = () => {
               footRbRef={footRbRef}
             />
           </Physics>
-          <RemotePlayers />
           <VehicleEffects />
           <PerfMonitor onEffectiveQualityChange={handleQualityChange} />
           {weather === "rain" && <RainStreaks count={graphics === "low" ? 450 : 950} />}

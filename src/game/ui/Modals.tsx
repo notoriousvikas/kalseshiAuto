@@ -61,7 +61,8 @@ export const Modals: React.FC = () => {
 
   // Hooks placed BEFORE any early return (fixes React Rules of Hooks crash on summary transition!)
   const [joinCode, setJoinCode] = useState("");
-  const [roomMode, setRoomMode] = useState<MultiplayerRoom["mode"]>("free_roam");
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [roomMode, setRoomMode] = useState<MultiplayerRoom["mode"]>("passenger_showdown");
   const [lbEntries, setLbEntries] = useState<
     Array<{ id: string; playerName: string; autoName: string; mode: string; score: number }>
   >([]);
@@ -69,14 +70,26 @@ export const Modals: React.FC = () => {
   const [lbLoading, setLbLoading] = useState(false);
 
   const mpRoom = useMultiplayerStore((s) => s.room);
+  const mpPlayerId = useMultiplayerStore((s) => s.playerId);
   const mpConnected = useMultiplayerStore((s) => s.connected);
+  const mpReconnecting = useMultiplayerStore((s) => s.reconnecting);
+  const mpPingMs = useMultiplayerStore((s) => s.pingMs);
   const mpError = useMultiplayerStore((s) => s.error);
   const mpName = useMultiplayerStore((s) => s.playerName);
   const setMpName = useMultiplayerStore((s) => s.setPlayerName);
+  const mpConnect = useMultiplayerStore((s) => s.connect);
   const createRoom = useMultiplayerStore((s) => s.createRoom);
   const joinRoom = useMultiplayerStore((s) => s.joinRoom);
+  const toggleReady = useMultiplayerStore((s) => s.toggleReady);
+  const setMpMode = useMultiplayerStore((s) => s.setMode);
+  const startMatch = useMultiplayerStore((s) => s.startMatch);
   const leaveRoom = useMultiplayerStore((s) => s.leaveRoom);
-  const startGame = useGameStore((s) => s.startGame);
+
+  useEffect(() => {
+    if (activeModal === "multiplayer") {
+      mpConnect();
+    }
+  }, [activeModal, mpConnect]);
 
   useEffect(() => {
     if (activeModal !== "leaderboard") return;
@@ -948,9 +961,21 @@ export const Modals: React.FC = () => {
         {activeModal === "multiplayer" && (
           <div className="space-y-4">
             <div className="flex items-center justify-between bg-slate-900/80 px-4 py-2.5 rounded-xl border border-white/10 text-xs">
-              <span className="font-bold text-slate-300">Socket.IO Server</span>
-              <span className={mpConnected ? "text-emerald-400 font-bold" : "text-amber-300 font-bold"}>
-                {mpConnected ? "CONNECTED" : "READY TO CONNECT"}
+              <span className="font-bold text-slate-300">Socket.IO Real-Time Server</span>
+              <span
+                className={
+                  mpReconnecting
+                    ? "text-amber-300 font-bold"
+                    : mpConnected
+                    ? "text-emerald-400 font-bold font-mono"
+                    : "text-amber-300 font-bold"
+                }
+              >
+                {mpReconnecting
+                  ? "RECONNECTING..."
+                  : mpConnected
+                  ? `CONNECTED${mpPingMs !== null ? ` • ${mpPingMs}ms` : ""}`
+                  : "READY TO CONNECT"}
               </span>
             </div>
 
@@ -984,6 +1009,8 @@ export const Modals: React.FC = () => {
                     onChange={(e) => setRoomMode(e.target.value as MultiplayerRoom["mode"])}
                     className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-white/15 text-white text-sm font-semibold"
                   >
+                    <option value="passenger_showdown">Passenger Showdown (Shared + Snatch)</option>
+                    <option value="dash_race">Dash Race (8 Checkpoints)</option>
                     <option value="free_roam">Free Roam (Open City)</option>
                     <option value="sawaari_challenge">Sawaari Challenge (5 Min)</option>
                     <option value="kalesh_race">Kalesh Race (Circuit)</option>
@@ -993,7 +1020,7 @@ export const Modals: React.FC = () => {
                 <button
                   onClick={() => {
                     soundEngine.playMenuClick();
-                    createRoom(roomMode, customization.bodyColor);
+                    createRoom(roomMode, customization.bodyColor, customization.roofColor, selectedCharacter);
                   }}
                   className="w-full py-3 rounded-xl bg-rickshaw-teal text-rickshaw-navy font-display text-base hover:brightness-110"
                 >
@@ -1012,7 +1039,7 @@ export const Modals: React.FC = () => {
                   <button
                     onClick={() => {
                       soundEngine.playMenuClick();
-                      joinRoom(joinCode, customization.bodyColor);
+                      joinRoom(joinCode, customization.bodyColor, customization.roofColor, selectedCharacter);
                     }}
                     className="px-5 py-2.5 rounded-xl bg-rickshaw-yellow text-rickshaw-navy font-display text-sm"
                   >
@@ -1020,52 +1047,133 @@ export const Modals: React.FC = () => {
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="bg-slate-900/90 border border-rickshaw-teal/60 rounded-2xl p-4 text-center">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Room Code</p>
-                  <p className="font-display text-3xl tracking-widest text-rickshaw-yellow mt-0.5">
-                    {mpRoom.code}
-                  </p>
-                  <p className="text-xs text-rickshaw-teal mt-1">
-                    {mpRoom.players.length}/{mpRoom.maxPlayers} Players Connected
-                  </p>
-                </div>
-
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {mpRoom.players.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-xl border border-white/10 text-xs"
-                    >
-                      <span className="font-bold text-white">{p.name}</span>
-                      <span className="text-rickshaw-yellow font-mono">₹{p.earnings}</span>
+            ) : (() => {
+              const isHost = mpRoom.hostId === mpPlayerId;
+              const me = mpRoom.players.find((p) => p.id === mpPlayerId);
+              return (
+                <div className="space-y-4">
+                  <div className="bg-slate-900/90 border border-rickshaw-teal/60 rounded-2xl p-4 text-center">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Room Code</p>
+                    <div className="flex items-center justify-center gap-2 mt-0.5">
+                      <p className="font-display text-3xl tracking-widest text-rickshaw-yellow">
+                        {mpRoom.code}
+                      </p>
+                      <button
+                        onClick={() => {
+                          soundEngine.playMenuClick();
+                          navigator.clipboard?.writeText(mpRoom.code).catch(() => {});
+                          setCopiedCode(true);
+                          setTimeout(() => setCopiedCode(false), 1800);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white border border-white/15"
+                      >
+                        {copiedCode ? "COPIED!" : "COPY"}
+                      </button>
                     </div>
-                  ))}
-                </div>
+                    <p className="text-xs text-rickshaw-teal mt-1">
+                      {mpRoom.players.length}/{mpRoom.maxPlayers} Players Connected •{" "}
+                      <span className="uppercase">{mpRoom.mode.replace("_", " ")}</span>
+                    </p>
+                  </div>
 
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => {
-                      soundEngine.playMenuClick();
-                      startGame(mpRoom.mode);
-                    }}
-                    className="flex-1 py-3 rounded-xl bg-rickshaw-orange text-rickshaw-navy font-display text-base"
-                  >
-                    DRIVE TOGETHER
-                  </button>
-                  <button
-                    onClick={() => {
-                      soundEngine.playMenuClick();
-                      leaveRoom();
-                    }}
-                    className="px-4 py-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 font-bold text-xs"
-                  >
-                    LEAVE
-                  </button>
+                  {isHost && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase text-slate-400 shrink-0">Mode:</span>
+                      <select
+                        value={mpRoom.mode}
+                        onChange={(e) => setMpMode(e.target.value as MultiplayerRoom["mode"])}
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/15 text-white text-xs font-semibold"
+                      >
+                        <option value="passenger_showdown">Passenger Showdown (Shared + Snatch)</option>
+                        <option value="dash_race">Dash Race (8 Checkpoints)</option>
+                        <option value="free_roam">Free Roam (Open City)</option>
+                        <option value="sawaari_challenge">Sawaari Challenge (5 Min)</option>
+                        <option value="kalesh_race">Kalesh Race (Circuit)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {mpRoom.players.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-xl border border-white/10 text-xs"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              p.connected ? "bg-emerald-400" : "bg-amber-400 animate-pulse"
+                            }`}
+                            title={p.connected ? "Connected" : "Reconnecting"}
+                          />
+                          <span
+                            className="w-3 h-3 rounded shrink-0 border border-white/30"
+                            style={{ backgroundColor: p.bodyColor }}
+                          />
+                          <span className="font-bold text-white truncate">
+                            {p.name}
+                            {p.id === mpPlayerId ? " (You)" : ""}
+                          </span>
+                          {p.id === mpRoom.hostId && (
+                            <span className="text-[9px] bg-rickshaw-yellow/25 text-rickshaw-yellow border border-rickshaw-yellow/50 px-1.5 py-0.5 rounded font-extrabold">
+                              HOST
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            !p.connected
+                              ? "bg-amber-500/20 text-amber-300"
+                              : p.ready
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-slate-700 text-slate-300"
+                          }`}
+                        >
+                          {!p.connected ? "OFFLINE" : p.ready ? "READY" : "WAITING"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex gap-2">
+                    {isHost ? (
+                      <button
+                        onClick={() => {
+                          soundEngine.playMenuClick();
+                          startMatch();
+                        }}
+                        className="flex-1 py-3 rounded-xl bg-rickshaw-orange text-rickshaw-navy font-display text-base hover:brightness-110"
+                      >
+                        START MATCH ({mpRoom.players.length})
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          soundEngine.playMenuClick();
+                          toggleReady(!(me?.ready));
+                        }}
+                        className={`flex-1 py-3 rounded-xl font-display text-base ${
+                          me?.ready
+                            ? "bg-slate-700 text-white"
+                            : "bg-emerald-500 text-slate-950"
+                        }`}
+                      >
+                        {me?.ready ? "WAITING FOR HOST..." : "I'M READY"}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        soundEngine.playMenuClick();
+                        leaveRoom();
+                      }}
+                      className="px-4 py-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 font-bold text-xs"
+                    >
+                      LEAVE
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
         {/* LEADERBOARD */}

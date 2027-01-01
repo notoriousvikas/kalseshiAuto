@@ -3,12 +3,14 @@
 import React from "react";
 import { Shield, Flag, Users, IndianRupee, Crosshair, AlertTriangle } from "lucide-react";
 import { useGameStore } from "@/stores/useGameStore";
+import { useMultiplayerStore } from "@/multiplayer/socketClient";
 
 export const CompetitiveHUD: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const snap = useGameStore((s) => s.competitiveSnapshot);
+  const inMpRoom = useMultiplayerStore((s) => s.room !== null);
 
-  if (!snap.active || (mode !== "passenger_showdown" && mode !== "dash_race")) {
+  if (inMpRoom || !snap.active || (mode !== "passenger_showdown" && mode !== "dash_race")) {
     return null;
   }
 

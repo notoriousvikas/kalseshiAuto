@@ -25,6 +25,7 @@ import { enforceVehicleRoadBoundary } from "@/game/physics/roadBoundaries";
 import { devTelemetryRef } from "@/game/optimization/devTelemetry";
 import { competitiveRef } from "@/game/competitive/matchTypes";
 import { getCachedArenaGraph } from "@/game/competitive/arenas";
+import { mpNetRef, useMultiplayerStore } from "@/multiplayer/socketClient";
 
 interface PlayerRickshawProps {
   rickshawGroupRef: React.MutableRefObject<THREE.Group | null>;
@@ -125,10 +126,19 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
   const wrongWayTimerRef = useRef(0);
   const lastSpeedBreakerRef = useRef(0);
   const lastCurbBumpRef = useRef(0);
+  const wasHornRef = useRef(false);
+  const lastImpactPulseRef = useRef(0);
 
   const screen = useGameStore((s) => s.screen);
   const mode = useGameStore((s) => s.mode);
   const isCompetitive = mode === "passenger_showdown" || mode === "dash_race";
+  const mpCarrierPassenger = useMultiplayerStore((s) =>
+    s.room?.mode === "passenger_showdown" &&
+    s.match?.showdown?.passengerStatus === "onboard" &&
+    s.match.showdown.carrierId === s.playerId
+      ? s.match.showdown.passengerCharId
+      : null
+  );
   const compPassengerCharId = useGameStore((s) =>
     (s.mode === "passenger_showdown" &&
       s.competitiveSnapshot.passengerStatus === "onboard" &&
@@ -138,10 +148,15 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
   );
   const compArenaId = useGameStore((s) => s.settings.competitiveArena ?? "south_hub");
   const compArena = getCachedArenaGraph(compArenaId);
-  const initialSpawnPos: [number, number, number] = isCompetitive
+  const mpSpawnAtMount = mpNetRef.roomCode ? mpNetRef.mySpawnSlot : null;
+  const initialSpawnPos: [number, number, number] = mpSpawnAtMount
+    ? mpSpawnAtMount.pos
+    : isCompetitive
     ? compArena.spawnGrid[0].pos
     : VEHICLE_BASE_STATS.spawnPosition;
-  const initialSpawnYaw = isCompetitive
+  const initialSpawnYaw = mpSpawnAtMount
+    ? mpSpawnAtMount.yaw
+    : isCompetitive
     ? compArena.spawnGrid[0].yaw
     : VEHICLE_BASE_STATS.spawnRotationY;
   const isOnFoot = useGameStore((s) => s.isOnFoot);
@@ -221,6 +236,45 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
       return;
     }
 
+    // Consume multiplayer match spawn slot cleanly on match start / late join (guarded by runId!)
+    if (mpNetRef.pendingSpawn && mpNetRef.pendingSpawn.runId === store.runId) {
+      const { pos: [mx, my, mz], yaw: mYaw } = mpNetRef.pendingSpawn;
+      mpNetRef.pendingSpawn = null;
+      rb.setTranslation({ x: mx, y: my + 0.08, z: mz }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      _uprightEuler.set(0, mYaw, 0);
+      _uprightQuat.setFromEuler(_uprightEuler);
+      rb.setRotation({ x: _uprightQuat.x, y: _uprightQuat.y, z: _uprightQuat.z, w: _uprightQuat.w }, true);
+      visualPosRef.current.set(mx, my + 0.08, mz);
+      visualYawRef.current = mYaw;
+      physYawRef.current = mYaw;
+      mpNetRef.localLive.x = mx;
+      mpNetRef.localLive.y = my + 0.08;
+      mpNetRef.localLive.z = mz;
+      mpNetRef.localLive.yaw = mYaw;
+      mpNetRef.localLive.vx = 0;
+      mpNetRef.localLive.vz = 0;
+      devTelemetryRef.current.playerPos = [mx, my + 0.08, mz];
+      return;
+    }
+
+    // Consume server-authoritative reconciliation (anti-cheat / off-road correction)
+    if (mpNetRef.reconcileTarget) {
+      const rec = mpNetRef.reconcileTarget;
+      mpNetRef.reconcileTarget = null;
+      rb.setTranslation({ x: rec.x, y: Math.max(0.08, rec.y), z: rec.z }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      _uprightEuler.set(0, rec.yaw, 0);
+      _uprightQuat.setFromEuler(_uprightEuler);
+      rb.setRotation({ x: _uprightQuat.x, y: _uprightQuat.y, z: _uprightQuat.z, w: _uprightQuat.w }, true);
+      visualPosRef.current.set(rec.x, Math.max(0.08, rec.y), rec.z);
+      visualYawRef.current = rec.yaw;
+      physYawRef.current = rec.yaw;
+      return;
+    }
+
     // Consume async arena spawn relocation cleanly if OSM arena JSON finished loading after mount
     if (competitiveRef.pendingPlayerSpawn) {
       const { pos: [sx, sy, sz], yaw: sYaw } = competitiveRef.pendingPlayerSpawn;
@@ -295,8 +349,9 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
       rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
 
-    // Publish live player transform for competitive arbiter (zero React overhead)
+    // Publish live player transform for competitive arbiter & multiplayer sync (zero React overhead)
     const curMode = store.mode;
+    const isMpActive = mpNetRef.roomCode !== null;
     const isCompStep = curMode === "passenger_showdown" || curMode === "dash_race";
     if (isCompStep) {
       const lv0 = rb.linvel();
@@ -307,16 +362,29 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
         yaw,
         speedMs: Math.hypot(lv0.x, lv0.z),
       };
-      if (competitiveRef.countdownActive) {
-        rb.setLinvel({ x: 0, y: Math.min(0, lv0.y), z: 0 }, true);
-        rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-        physSpeedKmhRef.current = 0;
-        physForwardSpeedRef.current = 0;
-        physGearRef.current = "N";
-        isBrakingRef.current = false;
-        isNitroRef.current = false;
-        return;
+    }
+    if ((isCompStep && !isMpActive && competitiveRef.countdownActive) || (isMpActive && mpNetRef.countdownActive)) {
+      const lv0 = rb.linvel();
+      rb.setLinvel({ x: 0, y: Math.min(0, lv0.y), z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      physSpeedKmhRef.current = 0;
+      physForwardSpeedRef.current = 0;
+      physGearRef.current = "N";
+      isBrakingRef.current = false;
+      isNitroRef.current = false;
+      if (isMpActive) {
+        mpNetRef.localLive.x = translation.x;
+        mpNetRef.localLive.y = Math.max(0, translation.y);
+        mpNetRef.localLive.z = translation.z;
+        mpNetRef.localLive.yaw = yaw;
+        mpNetRef.localLive.vx = 0;
+        mpNetRef.localLive.vz = 0;
+        mpNetRef.localLive.steer = 0;
+        mpNetRef.localLive.brake = false;
+        mpNetRef.localLive.horn = inputState.horn;
+        mpNetRef.localLive.colliding = false;
       }
+      return;
     }
 
     _forward.set(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
@@ -697,6 +765,42 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
     dtTelemetry.vehicleIsNitro = wantsNitro;
     dtTelemetry.vehicleIsDrifting = isDrifting;
 
+    // Publish full-rate state for 20 Hz Socket.IO multiplayer delta sync
+    if (isMpActive) {
+      const pubLv = rb.linvel();
+      const hornNow = inputState.horn;
+      if (hornNow && !wasHornRef.current) {
+        useMultiplayerStore.getState().emitHorn();
+      }
+      wasHornRef.current = hornNow;
+      mpNetRef.localLive.x = translation.x;
+      mpNetRef.localLive.y = Math.max(0, translation.y);
+      mpNetRef.localLive.z = translation.z;
+      mpNetRef.localLive.yaw = yaw;
+      mpNetRef.localLive.vx = pubLv.x;
+      mpNetRef.localLive.vz = pubLv.z;
+      mpNetRef.localLive.steer = steerAngleRef.current;
+      mpNetRef.localLive.brake = isBrakingRef.current;
+      mpNetRef.localLive.horn = hornNow;
+      mpNetRef.localLive.wheelSpin = wheelSpinRef.current;
+      mpNetRef.localLive.colliding = performance.now() - lastImpactPulseRef.current < 350;
+      const curRide = store.activeRide;
+      const mpSd = mpNetRef.matchState?.showdown;
+      mpNetRef.localLive.passengerCharId =
+        curMode === "passenger_showdown"
+          ? mpSd?.passengerStatus === "onboard" && mpSd.carrierId === mpNetRef.playerId
+            ? mpSd.passengerCharId
+            : null
+          : curRide && curRide.status === "in_progress"
+          ? curRide.passengerName.includes("Pinky") ||
+            curRide.passengerName.includes("Sweety") ||
+            curRide.passengerName.includes("Babita") ||
+            curRide.passengerName.includes("Kiran")
+            ? "priya"
+            : "vikram"
+          : null;
+    }
+
     // Kalesh Meter & Meme Triggers
     if (wantsNitro) {
       addKalesh(12 * dt);
@@ -827,6 +931,7 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
     const intensity = Math.min(1, speed / 20);
     if (intensity > 0.24) {
       lastCollisionSoundRef.current = now;
+      lastImpactPulseRef.current = now;
       impactCooldownRef.current = Math.min(0.22, 0.08 + intensity * 0.14);
       triggerCollisionShake(Math.min(0.55, intensity * 0.65));
       soundEngine.playCollision(intensity);
@@ -841,7 +946,9 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
   };
 
   const activeRide = useGameStore((s) => s.activeRide);
-  const passengerCharId = compPassengerCharId
+  const passengerCharId = mpCarrierPassenger
+    ? mpCarrierPassenger
+    : compPassengerCharId
     ? compPassengerCharId
     : activeRide && activeRide.status === "in_progress"
     ? activeRide.passengerName.includes("Pinky") ||

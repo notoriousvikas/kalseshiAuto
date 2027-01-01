@@ -19,6 +19,8 @@ import { MobileControls } from "@/game/ui/MobileControls";
 import { GameErrorBoundary } from "@/components/GameErrorBoundary";
 import { RideBookingOverlay } from "@/game/ui/RideBookingOverlay";
 import { CompetitiveHUD } from "@/game/ui/CompetitiveHUD";
+import { MultiplayerHUD } from "@/game/ui/MultiplayerHUD";
+import { useMultiplayerStore } from "@/multiplayer/socketClient";
 
 const GameCanvas = dynamic(
   () => import("@/game/engine/GameCanvas").then((mod) => mod.GameCanvas),
@@ -211,7 +213,7 @@ export const GameRoot: React.FC = () => {
     const isSoloMode = (m: string) => m === "free_roam" || m === "sawaari_challenge";
     const initial = setTimeout(() => {
       const s = useGameStore.getState();
-      if (isSoloMode(s.mode)) s.spawnRideRequest();
+      if (isSoloMode(s.mode) && !useMultiplayerStore.getState().room) s.spawnRideRequest();
     }, 2200);
 
     const spawner = setInterval(() => {
@@ -219,6 +221,7 @@ export const GameRoot: React.FC = () => {
       if (
         s.screen === "playing" &&
         isSoloMode(s.mode) &&
+        !useMultiplayerStore.getState().room &&
         !s.pendingRequest &&
         !s.activeRide
       ) {
@@ -243,6 +246,7 @@ export const GameRoot: React.FC = () => {
         <>
           <GameHUD />
           <CompetitiveHUD />
+          <MultiplayerHUD />
           <RideBookingOverlay />
           <AiDebugOverlay />
           <DevTelemetryOverlay />

@@ -17,6 +17,7 @@ import { enforceVehicleRoadBoundary } from "@/game/physics/roadBoundaries";
 import { useGameStore } from "@/stores/useGameStore";
 import { memeAudioEngine } from "@/game/audio/memeAudioEngine";
 import { soundEngine } from "@/game/audio/soundEngine";
+import { useMultiplayerStore } from "@/multiplayer/socketClient";
 import type { CharacterId } from "@/game/characters/characterCatalog";
 import {
   BotBehaviorState,
@@ -244,7 +245,8 @@ export const CompetitiveAutos: React.FC<CompetitiveAutosProps> = ({ playerRbRef 
   const runId = useGameStore((s) => s.runId);
   const arenaId = useGameStore((s) => s.settings.competitiveArena ?? "south_hub");
   const durationSec = useGameStore((s) => s.settings.competitiveDurationSec ?? SHOWDOWN_DURATION_SEC);
-  const isActive = mode === "passenger_showdown" || mode === "dash_race";
+  const inMpRoom = useMultiplayerStore((s) => s.room !== null);
+  const isActive = !inMpRoom && (mode === "passenger_showdown" || mode === "dash_race");
 
   if (!isActive) {
     return null;

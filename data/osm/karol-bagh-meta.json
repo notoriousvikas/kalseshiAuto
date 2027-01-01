@@ -1,0 +1,25 @@
+{
+  "districtId": "karol-bagh",
+  "label": "Karol Bagh",
+  "styleProfile": "dense_commercial_market",
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T12:09:35.769Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.6465,
+    "west": 77.1845,
+    "north": 28.6575,
+    "east": 77.1975
+  },
+  "osmTimestamp": "2027-01-01T12:07:07Z",
+  "counts": {
+    "totalElements": 14959,
+    "nodes": 11994,
+    "ways": 2965,
+    "highways": 459,
+    "buildings": 2500,
+    "parks": 6
+  },
+  "rawFileBytes": 1173618
+}

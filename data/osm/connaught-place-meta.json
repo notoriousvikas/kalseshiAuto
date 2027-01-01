@@ -1,0 +1,24 @@
+{
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T05:14:16.904Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.6272,
+    "west": 77.2134,
+    "north": 28.6382,
+    "east": 77.2256
+  },
+  "osmTimestamp": "2027-01-01T05:12:14Z",
+  "counts": {
+    "totalElements": 6248,
+    "nodes": 5495,
+    "ways": 753,
+    "highways": 411,
+    "buildings": 332,
+    "parks": 10,
+    "trafficSignals": 12,
+    "metroNodes": 18
+  },
+  "rawFileBytes": 564210
+}

@@ -1,0 +1,25 @@
+{
+  "districtId": "old-delhi",
+  "label": "Old Delhi (Chandni Chowk / Red Fort / Jama Masjid)",
+  "styleProfile": "mughal_bazaar",
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T11:51:32.802Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.6495,
+    "west": 77.2225,
+    "north": 28.6615,
+    "east": 77.2435
+  },
+  "osmTimestamp": "2027-01-01T11:49:50Z",
+  "counts": {
+    "totalElements": 7617,
+    "nodes": 6427,
+    "ways": 1190,
+    "highways": 441,
+    "buildings": 654,
+    "parks": 16
+  },
+  "rawFileBytes": 633952
+}

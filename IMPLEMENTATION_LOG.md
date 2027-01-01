@@ -1,0 +1,14 @@
+# IMPLEMENTATION_LOG.md — Auto Kalesh: Delhi Drift
+
+## Log
+- **Session 1**: Built Phase 1 foundation (Next.js App Router, R3F, Rapier, Main Menu, HUD, Garage, Settings, Web Audio SFX).
+- **Session 2**: Added Desi Ride Booking Ecosystem (Lapido, Tola, Suger), centralized Hinglish Meme Audio Engine, and Kalesh Meter.
+- **Session 3**: Upgraded Delhi environment with procedural PBR textures (asphalt normal/roughness, shutters, facades), Delhi Metro elevated viaduct + moving train, 3-wheel raycast suspension, surface physics, vehicle damage/repair, and ACES Filmic lighting presets.
+- **Session 4**: Added Kalesh Race mode (6 checkpoints + 3 AI opponents), 10 discoverable Delhi landmarks (India Gate, Connaught Place, IGI Airport, Noida Border), Full-Screen Delhi Map (`M`), and Delhi Meme Events.
+- **Session 5**: Fixed Next.js 15 / React 19 `ReactCurrentBatchConfig` mismatch by aligning to Next.js `14.2.28` + React `18.3.1`. Acquired and integrated 12 CC0 1.0 `.glb` models from Mint.gg (`indian-auto-rickshaw.glb`, `auto-rickshaw-driver.glb`, `city-bus.glb`, `school-bus.glb`, `electric-rickshaw.glb`, `retro-scooter.glb`, `street-motorcycle.glb`, `compact-hatchback.glb`, `sedan.glb`, `modern-suv.glb`, `electric-delivery-van.glb`, `ambulance.glb`).
+- **Session 6**: Established persistent project intelligence docs (`AGENTS.md`, `GAME_DESIGN.md`, `VISUAL_BIBLE.md`, `ASSET_PIPELINE.md`, `TECHNICAL_ARCHITECTURE.md`, `PERFORMANCE_BUDGET.md`, `ROADMAP.md`, `QA_CHECKLIST.md`, `IMPLEMENTATION_LOG.md`).
+- **Session 7**: Replaced primitive pedestrians, pickup NPCs, and chai/food stalls with 4 CC0 GLBs (`casual-man.glb`, `casual-woman.glb`, `market-stall.glb`, `food-cart.glb`); added intersection turning to `DelhiTraffic.tsx` and live `PerfMonitor.tsx` (`FPS • DC` HUD readout).
+- **Session 8**: Styled `AutoRickshawModel.tsx` to match Delhi Bajaj RE CNG references (dual round chrome headlights, chrome vertical side support poles, white CNG diamond decals, PBR roughness/metalness tuning, and seated driver alignment).
+- **Session 9**: Fixed vehicle jumping/flying/bouncing in `PlayerRickshaw.tsx`. Replaced standing driver with CC0 `sitting-man.glb` with turn-lean & accel/brake posture reactions, created `CHARACTER_PIPELINE.md`, and documented skeletal rig limitation honestly.
+- **Session 10**: Integrated 65-bone rigged MIT character (`michelle-rigged.glb`) via `RiggedCharacter.tsx` (`SkeletonUtils.clone` + colon-stripped Mixamo bone lookup), wired `footGroupRef` for smooth third-person on-foot camera follow, added `GameErrorBoundary.tsx`, and verified seated driving + skeletal walk/run animations with 0 console errors in the browser.
+- **Session 11**: Added `IMPLEMENTATION_ROADMAP.md`, `AI_SYSTEMS.md`, `AUDIO_SYSTEM.md`, `TESTING_CHECKLIST.md`; added Web Audio Delhi street ambience, monsoon rain patter, and tyre skid SFX; added 6 Garage Auto Editions; upgraded alternating sidewalk pedestrians to rigged skeletal walk/idle animations.

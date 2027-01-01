@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "globalAnchor": {
+    "lat": 28.632822,
+    "lon": 77.219671,
+    "worldOrigin": [11.8, -580],
+    "worldScale": 1.0
+  },
+  "districts": {
+    "connaught-place": {
+      "label": "Connaught Place (Rajiv Chowk)",
+      "status": "active",
+      "anchor": [28.632822, 77.219671],
+      "bbox": { "south": 28.6272, "west": 77.2134, "north": 28.6382, "east": 77.2256 },
+      "clipRadiusMeters": 465,
+      "chunkSizeMeters": 160,
+      "styleProfile": "georgian_colonial"
+    },
+    "india-gate": {
+      "label": "India Gate & Central Vista",
+      "status": "active",
+      "anchor": [28.612912, 77.229509],
+      "bbox": { "south": 28.6075, "west": 77.2175, "north": 28.6185, "east": 77.2365 },
+      "clipRadiusMeters": 520,
+      "chunkSizeMeters": 160,
+      "styleProfile": "lutyens_monumental"
+    },
+    "old-delhi": {
+      "label": "Old Delhi (Chandni Chowk / Red Fort / Jama Masjid)",
+      "status": "active",
+      "anchor": [28.656159, 77.230972],
+      "bbox": { "south": 28.6495, "west": 77.2225, "north": 28.6615, "east": 77.2435 },
+      "clipRadiusMeters": 580,
+      "chunkSizeMeters": 160,
+      "styleProfile": "mughal_bazaar"
+    },
+    "karol-bagh": {
+      "label": "Karol Bagh",
+      "status": "active",
+      "anchor": [28.651952, 77.190952],
+      "bbox": { "south": 28.6465, "west": 77.1845, "north": 28.6575, "east": 77.1975 },
+      "clipRadiusMeters": 480,
+      "chunkSizeMeters": 160,
+      "styleProfile": "dense_commercial_market"
+    },
+    "rajouri-garden": {
+      "label": "Rajouri Garden",
+      "status": "active",
+      "anchor": [28.641485, 77.121944],
+      "bbox": { "south": 28.636, "west": 77.1155, "north": 28.647, "east": 77.1285 },
+      "clipRadiusMeters": 480,
+      "chunkSizeMeters": 160,
+      "styleProfile": "west_delhi_commercial"
+    },
+    "hauz-khas": {
+      "label": "Hauz Khas",
+      "status": "active",
+      "anchor": [28.549449, 77.200137],
+      "bbox": { "south": 28.544, "west": 77.193, "north": 28.555, "east": 77.207 },
+      "clipRadiusMeters": 460,
+      "chunkSizeMeters": 160,
+      "styleProfile": "heritage_village_cafe"
+    }
+  }
+}

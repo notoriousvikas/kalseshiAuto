@@ -1,0 +1,25 @@
+{
+  "districtId": "rajouri-garden",
+  "label": "Rajouri Garden",
+  "styleProfile": "west_delhi_commercial",
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T12:09:43.742Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.636,
+    "west": 77.1155,
+    "north": 28.647,
+    "east": 77.1285
+  },
+  "osmTimestamp": "2027-01-01T12:08:08Z",
+  "counts": {
+    "totalElements": 13557,
+    "nodes": 10903,
+    "ways": 2654,
+    "highways": 442,
+    "buildings": 2207,
+    "parks": 5
+  },
+  "rawFileBytes": 1056992
+}

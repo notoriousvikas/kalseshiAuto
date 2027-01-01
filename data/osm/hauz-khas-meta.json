@@ -1,0 +1,25 @@
+{
+  "districtId": "hauz-khas",
+  "label": "Hauz Khas",
+  "styleProfile": "heritage_village_cafe",
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T12:09:52.305Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.544,
+    "west": 77.193,
+    "north": 28.555,
+    "east": 77.207
+  },
+  "osmTimestamp": "2027-01-01T12:08:08Z",
+  "counts": {
+    "totalElements": 5403,
+    "nodes": 4433,
+    "ways": 970,
+    "highways": 299,
+    "buildings": 637,
+    "parks": 34
+  },
+  "rawFileBytes": 443232
+}

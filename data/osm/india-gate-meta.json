@@ -1,0 +1,25 @@
+{
+  "districtId": "india-gate",
+  "label": "India Gate & Central Vista",
+  "styleProfile": "lutyens_monumental",
+  "sourceEndpoint": "https://overpass-api.de/api/interpreter",
+  "fetchedAt": "2027-01-01T06:47:21.385Z",
+  "license": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "bbox": {
+    "south": 28.6075,
+    "west": 77.2175,
+    "north": 28.6185,
+    "east": 77.2365
+  },
+  "osmTimestamp": "2027-01-01T06:46:03Z",
+  "counts": {
+    "totalElements": 4864,
+    "nodes": 4220,
+    "ways": 644,
+    "highways": 386,
+    "buildings": 184,
+    "parks": 61
+  },
+  "rawFileBytes": 405735
+}

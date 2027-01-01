@@ -1,0 +1,43 @@
+# Fly.io configuration for Auto Kalesh (Next.js 14 custom server + Socket.IO)
+# If the app name is already taken, change `app` or deploy with `fly launch --copy-config`.
+app = "kalseshiauto"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+  HOSTNAME = "0.0.0.0"
+  DATA_DIR = "/app/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 250
+    soft_limit = 200
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+
+# Optional persistent volume for leaderboard.json across redeploys:
+# 1. Run: fly volumes create auto_kalesh_data --region bom --size 1
+# 2. Uncomment below and redeploy:
+# [mounts]
+#   source = "auto_kalesh_data"
+#   destination = "/app/data"

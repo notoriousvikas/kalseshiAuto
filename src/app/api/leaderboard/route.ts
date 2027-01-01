@@ -6,13 +6,13 @@ export interface LeaderboardEntry {
   id: string;
   playerName: string;
   autoName: string;
-  mode: "sawaari_challenge" | "kalesh_race" | "free_roam";
+  mode: "sawaari_challenge" | "kalesh_race" | "free_roam" | "passenger_showdown" | "dash_race";
   score: number;
   ridesCompleted: number;
   createdAt: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "leaderboard.json");
 
 async function readEntries(): Promise<LeaderboardEntry[]> {
@@ -47,10 +47,14 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const playerName = String(body.playerName || "Babu Bhaiya").slice(0, 24);
     const autoName = String(body.autoName || "Babu Bhaiya Express").slice(0, 28);
-    const mode =
-      body.mode === "sawaari_challenge" || body.mode === "kalesh_race"
-        ? body.mode
-        : "free_roam";
+    const validModes = new Set([
+      "sawaari_challenge",
+      "kalesh_race",
+      "free_roam",
+      "passenger_showdown",
+      "dash_race",
+    ]);
+    const mode = (validModes.has(body.mode) ? body.mode : "free_roam") as LeaderboardEntry["mode"];
     const score = Math.max(0, Math.round(Number(body.score) || 0));
     const ridesCompleted = Math.max(0, Math.round(Number(body.ridesCompleted) || 0));
 

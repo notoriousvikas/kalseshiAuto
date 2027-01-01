@@ -42,6 +42,16 @@ npx tsc --noEmit
 npm run lint
 ```
 
+### Deploy on Fly.io
+
+This repo includes [Dockerfile](Dockerfile), [.dockerignore](.dockerignore), and [fly.toml](fly.toml) configured for `node:20-slim`, `/healthz`, Socket.IO WebSockets, and `1gb` RAM (`bom` region):
+
+```bash
+fly deploy
+```
+
+*(If `kalseshiauto` is already taken in your Fly org, update `app` in `fly.toml` or run `fly launch --copy-config`. For persistent leaderboard storage across redeploys, create a volume with `fly volumes create auto_kalesh_data --region bom --size 1` and uncomment `[mounts]` in `fly.toml`. Optionally restrict WebSocket CORS via `fly secrets set CORS_ORIGIN=https://<your-app>.fly.dev`.)*
+
 ## Controls
 
 | Key | Action |

@@ -32,11 +32,17 @@ function serializeRoom(room) {
 
 app.prepare().then(() => {
   const httpServer = http.createServer((req, res) => {
+    if (req.url === "/healthz" || req.url === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+      return;
+    }
     handle(req, res);
   });
 
+  const corsOrigin = process.env.CORS_ORIGIN || "*";
   const io = new Server(httpServer, {
-    cors: { origin: "*" },
+    cors: { origin: corsOrigin },
   });
 
   io.on("connection", (socket) => {
@@ -116,7 +122,7 @@ app.prepare().then(() => {
     });
 
     socket.on("player:update", (payload) => {
-      if (!currentRoomCode) return;
+      if (!currentRoomCode || !payload) return;
       const room = rooms.get(currentRoomCode);
       if (!room) return;
       const player = room.players.get(socket.id);
@@ -137,6 +143,16 @@ app.prepare().then(() => {
   });
 
   httpServer.listen(port, hostname, () => {
-    console.log(`> Auto Kalesh + Socket.IO ready on http://localhost:${port}`);
+    console.log(`> Auto Kalesh + Socket.IO ready on http://${hostname}:${port}`);
   });
+
+  const shutdown = (signal) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    io.close(() => {
+      httpServer.close(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 });

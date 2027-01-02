@@ -15,6 +15,7 @@ import { getActiveDistrictLabel, updateHysteresisSet } from "./worldManifest";
 import { OsmCpArchitecture } from "./OsmCpArchitecture";
 import { OsmCpLandmarks } from "./OsmCpLandmarks";
 import { registerOsmRoadDataset } from "@/game/physics/roadBoundaries";
+import { buildRoadCenterlines, buildSmoothRoadRibbon } from "./roadSpline";
 import type { OsmBuilding, OsmBuildingStyle, OsmDataset, OsmRoad } from "./types";
 import type { TimeOfDay, WeatherMode } from "@/types/game";
 
@@ -24,9 +25,11 @@ interface OsmConnaughtPlaceProps {
   castShadows: boolean;
 }
 
-const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.45, 0.45);
-// Keep all 111 merged CP buildings visible together with their instanced colonnades (zero pop-in / floating parapets!)
-const ACTIVE_VISUAL_RADIUS = 680;
+const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.32, 0.32);
+const FACADE_NORMAL_SCALE = new THREE.Vector2(0.55, 0.55);
+const SIDEWALK_NORMAL_SCALE = new THREE.Vector2(0.42, 0.42);
+// Keep CP chunks streamed smoothly within approach range without wasting South City Hub draw calls!
+const ACTIVE_VISUAL_RADIUS = 430;
 // Hysteresis radii prevent Rapier trimesh colliders from thrashing right at chunk boundaries
 const COLLIDER_ENTER_RADIUS = 290;
 const COLLIDER_EXIT_RADIUS = 325;
@@ -346,6 +349,7 @@ const OsmChunkBuildings: React.FC<{
     };
     return {
       facade: mkRepeat(textures.facadeMap),
+      facadeNormal: mkRepeat(textures.facadeNormal),
       facadeEm: mkRepeat(textures.facadeEmissiveMap),
       comm: mkRepeat(textures.commercialFacadeMap),
       commEm: mkRepeat(textures.commercialEmissiveMap),
@@ -354,6 +358,7 @@ const OsmChunkBuildings: React.FC<{
   useEffect(() => {
     return () => {
       texSet?.facade?.dispose();
+      texSet?.facadeNormal?.dispose();
       texSet?.facadeEm?.dispose();
       texSet?.comm?.dispose();
       texSet?.commEm?.dispose();
@@ -371,9 +376,11 @@ const OsmChunkBuildings: React.FC<{
           <mesh key={style} geometry={geo} receiveShadow castShadow={false}>
             <meshStandardMaterial
               map={isTower ? texSet?.comm ?? null : texSet?.facade ?? null}
+              normalMap={isTower ? null : texSet?.facadeNormal ?? null}
+              normalScale={FACADE_NORMAL_SCALE}
               color={BUILDING_CHUNK_MAT_COLOR[style]}
-              roughness={isTower ? 0.34 : 0.82}
-              metalness={isTower ? 0.36 : 0.02}
+              roughness={isTower ? 0.32 : 0.84}
+              metalness={isTower ? 0.38 : 0.02}
               emissive={isNight ? "#FFFFFF" : "#000000"}
               emissiveMap={
                 isNight
@@ -536,22 +543,25 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
       minor: [],
       service: [],
     };
-    for (const r of data.roads) {
+    for (let ri = 0; ri < data.roads.length; ri++) {
+      const r = data.roads[ri];
       const layer =
         r.highway === "secondary" || r.highway === "secondary_link" || r.highway === "primary"
           ? "major"
           : r.highway === "tertiary" || r.highway === "residential" || r.highway === "unclassified"
           ? "minor"
           : "service";
-      const y = layer === "major" ? 0.022 : layer === "minor" ? 0.017 : 0.012;
-      const g = buildRoadRibbonGeometry(r.pts, r.width, y);
+      // Deterministic micro-layer stagger prevents intersecting ribbons from EVER Z-fighting!
+      const micro = (ri % 12) * 0.0014;
+      const y = (layer === "major" ? 0.028 : layer === "minor" ? 0.017 : 0.010) + micro * 0.6;
+      const g = buildSmoothRoadRibbon(r.pts, r.width, y);
       if (g) buckets[layer].push(g);
     }
 
     const major = buckets.major.length ? mergeGeometries(buckets.major, false) : null;
     const minor = buckets.minor.length ? mergeGeometries(buckets.minor, false) : null;
     const service = buckets.service.length ? mergeGeometries(buckets.service, false) : null;
-    const stripes = buildCenterlineGeometry(data.roads);
+    const stripes = buildRoadCenterlines(data.roads, 9.5, 0.056, 0.052);
     [...buckets.major, ...buckets.minor, ...buckets.service].forEach((g) => g.dispose());
     return { major, minor, service, stripes };
   }, [data]);
@@ -561,7 +571,7 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
     if (!data) return null;
     const geos: THREE.BufferGeometry[] = [];
     for (const pk of data.parks) {
-      const g = buildParkPolygonGeometry(pk.pts, 0.04);
+      const g = buildParkPolygonGeometry(pk.pts, 0.044);
       if (g) geos.push(g);
     }
     const merged = geos.length ? mergeGeometries(geos, false) : null;
@@ -677,6 +687,16 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
       { x: CP_OSM_CENTER[0] + 74, z: CP_OSM_CENTER[1] - 72, scale: 1.06, species: "neem_tree" as const, rotY: 4.1 },
       { x: CP_OSM_CENTER[0] - 32, z: CP_OSM_CENTER[1] + 225, scale: 1.0, species: "neem_tree" as const, rotY: 0.6 },
       { x: CP_OSM_CENTER[0] - 92, z: CP_OSM_CENTER[1] + 224, scale: 1.08, species: "banyan_tree" as const, rotY: 2.0 },
+      // Outer Circle & Janpath gateway framing trees (rich depth right from CP arrival!)
+      { x: 24, z: -268, scale: 1.04, species: "neem_tree" as const, rotY: 1.1 },
+      { x: 46, z: -272, scale: 1.06, species: "peepal_tree" as const, rotY: 2.4 },
+      { x: 74, z: -278, scale: 1.0, species: "neem_tree" as const, rotY: 0.3 },
+      { x: 102, z: -286, scale: 1.08, species: "banyan_tree" as const, rotY: 3.1 },
+      { x: -28, z: -276, scale: 1.0, species: "peepal_tree" as const, rotY: 1.6 },
+      { x: -58, z: -284, scale: 1.05, species: "neem_tree" as const, rotY: 2.8 },
+      { x: -18, z: -232, scale: 0.94, species: "palm_tree" as const, rotY: 0.9 },
+      { x: 34, z: -236, scale: 0.98, species: "palm_tree" as const, rotY: 2.1 },
+      { x: 138, z: -300, scale: 1.04, species: "neem_tree" as const, rotY: 4.0 },
     ],
     []
   );
@@ -690,9 +710,10 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
     []
   );
 
-  // Only show full CP expansion geometry & trees when player is within reasonable reach (saves GPU in south city!)
+  // Gate dense CP street-level colonnades, landmarks, trees & signals until approaching Janpath (~z < -120)
+  // South City Hub spawn (0,-10) sits 570m from CP_OSM_CENTER [11.8,-580], so < 460 culls cleanly in Hub yet loads ahead of the z=-184 portal!
   const distToCpCenter = Math.hypot(streamCenter[0] - CP_OSM_CENTER[0], streamCenter[1] - CP_OSM_CENTER[1]);
-  const showDetail = distToCpCenter < 820;
+  const showDetail = distToCpCenter < 460;
 
   // Update Rapier trimesh collider set with hysteresis so colliders never thrash across chunk borders
   useEffect(() => {
@@ -749,6 +770,8 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
         <circleGeometry args={[480, 48]} />
         <meshStandardMaterial
           map={textures?.sidewalkMap ?? null}
+          normalMap={textures?.sidewalkNormal ?? null}
+          normalScale={SIDEWALK_NORMAL_SCALE}
           color="#9E988E"
           roughness={isRain ? 0.42 : 0.92}
         />
@@ -762,8 +785,8 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
         />
       </mesh>
 
-      {/* Janpath North Connector Boulevard connecting Existing City (x=0, z=-180) -> Real OSM Outer Circle */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, -206]} receiveShadow>
+      {/* Janpath North Connector Boulevard connecting Existing City (x=0, z=-180) -> Real OSM Outer Circle (y=0.014 tucked under Outer Circle!) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, -206]} receiveShadow>
         <planeGeometry args={[14.5, 56]} />
         <meshStandardMaterial
           map={cpTex?.asphalt ?? null}
@@ -774,7 +797,7 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
           side={THREE.DoubleSide}
         />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, -204]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.052, -204]}>
         <planeGeometry args={[0.24, 38]} />
         <meshBasicMaterial color="#EAB308" />
       </mesh>
@@ -821,8 +844,11 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
             roughnessMap={
               isRain ? cpTex?.asphaltWet ?? null : cpTex?.asphaltDry ?? null
             }
-            roughness={isRain ? 0.18 : 0.88}
-            metalness={isRain ? 0.34 : 0.02}
+            roughness={isRain ? 0.26 : 0.88}
+            metalness={isRain ? 0.2 : 0.02}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
             side={THREE.DoubleSide}
           />
         </mesh>
@@ -833,6 +859,9 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
             map={cpTex?.asphalt ?? null}
             color="#434A55"
             roughness={isRain ? 0.24 : 0.9}
+            polygonOffset
+            polygonOffsetFactor={0}
+            polygonOffsetUnits={0}
             side={THREE.DoubleSide}
           />
         </mesh>
@@ -844,7 +873,13 @@ export const OsmConnaughtPlace: React.FC<OsmConnaughtPlaceProps> = ({
       )}
       {roadGeos?.stripes && (
         <mesh geometry={roadGeos.stripes}>
-          <meshBasicMaterial color="#EAB308" side={THREE.DoubleSide} />
+          <meshBasicMaterial
+            color="#EAB308"
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+            side={THREE.DoubleSide}
+          />
         </mesh>
       )}
 

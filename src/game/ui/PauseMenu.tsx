@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Play, RotateCcw, Settings, Home, Wrench, Camera, Sun, Sunset, Moon, CloudRain } from "lucide-react";
+import { Play, RotateCcw, Settings, Home, Wrench, Camera, Sunrise, Sun, Sunset, Moon, CloudRain } from "lucide-react";
 import { useGameStore } from "@/stores/useGameStore";
 import { soundEngine } from "@/game/audio/soundEngine";
 
@@ -49,12 +49,20 @@ export const PauseMenu: React.FC = () => {
             onClick={() =>
               act(() =>
                 updateSettings({
-                  timeOfDay: timeOfDay === "day" ? "sunset" : timeOfDay === "sunset" ? "night" : "day",
+                  timeOfDay:
+                    timeOfDay === "morning"
+                      ? "day"
+                      : timeOfDay === "day"
+                      ? "sunset"
+                      : timeOfDay === "sunset"
+                      ? "night"
+                      : "morning",
                 })
               )
             }
             className="flex flex-col items-center gap-1 py-2 rounded-xl bg-slate-900/90 border border-white/15 hover:border-amber-400 text-[10px] font-bold uppercase text-slate-200"
           >
+            {timeOfDay === "morning" && <Sunrise className="w-4 h-4 text-amber-300" />}
             {timeOfDay === "day" && <Sun className="w-4 h-4 text-amber-400" />}
             {timeOfDay === "sunset" && <Sunset className="w-4 h-4 text-orange-400" />}
             {timeOfDay === "night" && <Moon className="w-4 h-4 text-sky-300" />}

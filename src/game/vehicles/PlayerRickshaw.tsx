@@ -555,41 +555,47 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
 
     const isDrifting =
       isGrounded &&
-      ((inputState.handbrake && speedKmh > 18) || (slipAbs > 0.28 && speedKmh > 20));
+      ((inputState.handbrake && speedKmh > 18) || (slipAbs > 0.34 && speedKmh > 24));
     physIsDriftingRef.current = isDrifting;
 
-    const peakSlip = inputState.handbrake ? 0.14 : 0.24;
+    // Planted normal grip eliminates unintended sideways sliding/floating while keeping Space drift playful!
+    const peakSlip = inputState.handbrake ? 0.14 : 0.28;
     const peakGrip = inputState.handbrake
-      ? 2.25 * surfaceProps.grip
-      : (7.8 + loadShiftLong * 0.6) * stats.handlingFactor * surfaceProps.grip;
+      ? 2.65 * surfaceProps.grip
+      : (11.8 + loadShiftLong * 0.8) * stats.handlingFactor * surfaceProps.grip;
     const effLateralGrip = sampleLateralGrip(slipAbs, peakSlip, peakGrip);
 
-    // 5. Speed-Sensitive Steering Lock & Crisp Responsive Handling
+    // 5. Realistic Speed-Sensitive Handlebar Steering & 3-Wheeler Turning Arc (Bajaj RE wheelbase = 1.81m)
     const tyrePull = (store.damage.tyreWear / 100) * 0.035;
     const rawSteerInput = (inputState.left ? 1 : 0) - (inputState.right ? 1 : 0);
-    const maxLock = THREE.MathUtils.lerp(1.0, 0.44, Math.min(1, speedKmh / 95));
+    const maxLock = THREE.MathUtils.lerp(1.0, 0.34, Math.min(1, speedKmh / 90));
     const targetSteer = rawSteerInput * maxLock + (Math.abs(forwardSpeed) > 3 ? tyrePull : 0);
     const steerRate =
-      rawSteerInput !== 0 ? 11.0 : 9.0 + Math.min(1, speedKmh / 70) * 8.0;
+      rawSteerInput !== 0 ? 6.4 : 8.2 + Math.min(1, speedKmh / 70) * 4.8;
     steerAngleRef.current = THREE.MathUtils.lerp(
       steerAngleRef.current,
       targetSteer,
       Math.min(1, dt * steerRate)
     );
 
-    const speedTurnFactor = Math.min(1, Math.abs(forwardSpeed) / 3.4);
-    const reverseSign = forwardSpeed >= -0.2 ? 1 : -1;
-    const handbrakeOversteer = inputState.handbrake && speedKmh > 16 ? 1.38 : 1.0;
-
+    const WHEELBASE_M = 1.81;
+    const MAX_FRONT_WHEEL_RAD = 0.59; // ~34° authentic tight auto-rickshaw U-turn radius (~3.1m)
+    const frontWheelRad = steerAngleRef.current * MAX_FRONT_WHEEL_RAD;
+    const kinematicYawRate =
+      (forwardSpeed / WHEELBASE_M) * Math.tan(frontWheelRad) * (0.9 + 0.1 * stats.handlingFactor);
+    const maxSafeYawRate =
+      VEHICLE_BASE_STATS.turnSpeed *
+      stats.handlingFactor *
+      Math.max(0.6, surfaceProps.grip) *
+      (inputState.handbrake && speedKmh > 16 ? 1.32 : 1.0);
     const targetYawRate = isGrounded
-      ? steerAngleRef.current *
-        VEHICLE_BASE_STATS.turnSpeed *
-        stats.handlingFactor *
-        Math.max(0.55, surfaceProps.grip) *
-        speedTurnFactor *
-        handbrakeOversteer *
-        reverseSign
+      ? THREE.MathUtils.clamp(kinematicYawRate, -maxSafeYawRate, maxSafeYawRate)
       : 0;
+
+    // Realistic cornering tire scrub: sharp turns gently bleed excess speed instead of gliding sideways
+    if (isGrounded && Math.abs(steerAngleRef.current) > 0.15 && Math.abs(forwardSpeed) > 4.0) {
+      targetAccel -= Math.sign(forwardSpeed) * Math.abs(forwardSpeed) * Math.abs(steerAngleRef.current) * 0.42;
+    }
 
     // 6. Clean Standstill Lock (ZERO creeping/vibration when stopped with no throttle!)
     const horizSpeed = Math.hypot(linvel.x, linvel.z);
@@ -677,7 +683,7 @@ export const PlayerRickshaw: React.FC<PlayerRickshawProps> = ({
       const nextYawRate = THREE.MathUtils.lerp(
         angvel.y,
         targetYawRate,
-        Math.min(1, dt * (inputState.handbrake ? 8.0 : 12.0))
+        Math.min(1, dt * (inputState.handbrake ? 7.2 : 9.5))
       );
       rb.setAngvel({ x: 0, y: nextYawRate, z: 0 }, true);
 

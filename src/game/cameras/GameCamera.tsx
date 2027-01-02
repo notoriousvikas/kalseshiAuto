@@ -25,6 +25,11 @@ const _camVel = new THREE.Vector3();
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 
+function lerpAngle(a: number, b: number, t: number): number {
+  const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * t;
+}
+
 export const GameCamera: React.FC<GameCameraProps> = ({
   targetRef,
   footRef,
@@ -41,6 +46,7 @@ export const GameCamera: React.FC<GameCameraProps> = ({
   const lastOrbitTimeRef = useRef(0);
   const reverseBlendRef = useRef(0);
   const accelLagRef = useRef(0);
+  const camYawRef = useRef(Math.PI);
   const prevStateKeyRef = useRef("");
   const prevTargetPosRef = useRef<[number, number, number] | null>(null);
   const reusableRayRef = useRef<InstanceType<typeof rapier.Ray> | null>(null);
@@ -82,6 +88,7 @@ export const GameCamera: React.FC<GameCameraProps> = ({
       orbitPitchRef.current = isOnFoot ? 0.24 : 0.28;
       reverseBlendRef.current = 0;
       accelLagRef.current = 0;
+      camYawRef.current = target.rotation.y;
       inputState.cameraOrbitDeltaX = 0;
       inputState.cameraOrbitDeltaY = 0;
       inputState.cameraZoomDelta = 0;
@@ -140,10 +147,22 @@ export const GameCamera: React.FC<GameCameraProps> = ({
 
     if (camera instanceof THREE.PerspectiveCamera) {
       const sprintBonus = isOnFoot && inputState.nitro ? 4 : 0;
-      const targetFov =
+      const baseFov =
         cameraMode === "first_person"
-          ? 70
-          : (isOnFoot ? 56 : 58) +
+          ? 72
+          : cameraMode === "wide_chase"
+          ? 66
+          : cameraMode === "close_chase"
+          ? 56
+          : cameraMode === "front_view"
+          ? 54
+          : isOnFoot
+          ? 56
+          : 58;
+      const targetFov =
+        cameraMode === "first_person" || cameraMode === "front_view"
+          ? baseFov
+          : baseFov +
             (isOnFoot ? sprintBonus : Math.min(12, (speedKmh / 105) * 10) + (isNitroActive ? 5 : 0));
       const nextFov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
       if (Math.abs(nextFov - camera.fov) > 0.04) {
@@ -157,15 +176,29 @@ export const GameCamera: React.FC<GameCameraProps> = ({
     _right.set(Math.cos(yawOnly), 0, -Math.sin(yawOnly)).normalize();
 
     if (cameraMode === "first_person") {
-      const eyeHeight = isOnFoot ? (inputState.crouch ? 1.05 : 1.55) : 1.42;
-      _desiredPos.set(tx + _forward.x * 0.35, ty + eyeHeight, tz + _forward.z * 0.35);
-      _desiredLook.set(tx + _forward.x * 16, ty + eyeHeight - 0.1, tz + _forward.z * 16);
+      // In auto-rickshaw, sit right at the front windshield/visor edge looking cleanly over the nose onto the road
+      const eyeHeight = isOnFoot ? (inputState.crouch ? 1.05 : 1.55) : 1.38;
+      const fwdOff = isOnFoot ? 0.22 : 1.18;
+      const lookDrop = isOnFoot ? 0.08 : 0.16;
+      _desiredPos.set(tx + _forward.x * fwdOff, ty + eyeHeight, tz + _forward.z * fwdOff);
+      _desiredLook.set(tx + _forward.x * 18, ty + eyeHeight - lookDrop, tz + _forward.z * 18);
       if (justTransitioned) {
         camera.position.copy(_desiredPos);
         _currentLook.copy(_desiredLook);
       } else {
         camera.position.lerp(_desiredPos, 1 - Math.exp(-20 * dt));
         _currentLook.lerp(_desiredLook, 1 - Math.exp(-18 * dt));
+      }
+    } else if (cameraMode === "front_view" && !isOnFoot) {
+      // Front bumper showcase view looking back at windshield & driver
+      _desiredPos.set(tx + _forward.x * 3.85, ty + 1.52, tz + _forward.z * 3.85);
+      _desiredLook.set(tx, ty + 1.02, tz);
+      if (justTransitioned) {
+        camera.position.copy(_desiredPos);
+        _currentLook.copy(_desiredLook);
+      } else {
+        camera.position.lerp(_desiredPos, 1 - Math.exp(-14 * dt));
+        _currentLook.lerp(_desiredLook, 1 - Math.exp(-14 * dt));
       }
     } else {
       const timeSinceOrbit = t - lastOrbitTimeRef.current;
@@ -192,16 +225,30 @@ export const GameCamera: React.FC<GameCameraProps> = ({
         : THREE.MathUtils.clamp(dtTel.vehicleLongAccel * 0.02 + (isNitroActive ? 0.36 : 0), -0.28, 0.6);
       accelLagRef.current = THREE.MathUtils.lerp(accelLagRef.current, targetLag, 1 - Math.exp(-5.0 * dt));
 
+      // Smooth damped camera follow yaw (zero abrupt whip during sharp turns or U-turns!)
+      const turnSharpness = Math.abs(steerAngle);
+      const yawFollowRate = isOnFoot ? 12 : THREE.MathUtils.lerp(6.8, 4.8, Math.min(1, turnSharpness));
+      camYawRef.current = justTransitioned
+        ? yawOnly
+        : lerpAngle(camYawRef.current, yawOnly, 1 - Math.exp(-yawFollowRate * dt));
+
       const baseYaw = isOnFoot
         ? orbitYawRef.current
-        : yawOnly + orbitYawRef.current + reverseBlendRef.current * Math.PI;
-      const pitch = orbitPitchRef.current;
+        : camYawRef.current + orbitYawRef.current + reverseBlendRef.current * Math.PI;
+      const pitch =
+        cameraMode === "wide_chase"
+          ? orbitPitchRef.current + 0.08
+          : cameraMode === "close_chase"
+          ? Math.max(0.14, orbitPitchRef.current - 0.06)
+          : orbitPitchRef.current;
       const speedPullback = isOnFoot ? 0 : Math.min(2.0, (speedKmh / 100) * 1.8);
+      const modeBaseDist =
+        cameraMode === "close_chase" ? 3.85 : cameraMode === "wide_chase" ? 7.6 : zoomDistRef.current;
       const distance =
-        (isOnFoot ? footZoomDistRef.current : zoomDistRef.current) +
+        (isOnFoot ? footZoomDistRef.current : modeBaseDist) +
         speedPullback +
         accelLagRef.current;
-      const driftSwing = !isOnFoot && isDrifting ? -steerAngle * 0.9 : 0;
+      const driftSwing = !isOnFoot && isDrifting ? -steerAngle * 0.65 : 0;
 
       const horizDist = Math.cos(pitch) * distance;
       const vertDist = Math.sin(pitch) * distance + (isOnFoot ? 1.1 : 1.16);
@@ -212,7 +259,7 @@ export const GameCamera: React.FC<GameCameraProps> = ({
         tz - Math.cos(baseYaw) * horizDist + _right.z * driftSwing
       );
 
-      // Raycast camera collision avoidance excluding player's own collider
+      // 3-ray fan camera collision avoidance (prevents building corner clipping on sharp turns!)
       _rayOrigin.set(tx, ty + 1.15, tz);
       _rayDir.copy(_desiredPos).sub(_rayOrigin);
       const maxDist = _rayDir.length();
@@ -223,26 +270,31 @@ export const GameCamera: React.FC<GameCameraProps> = ({
             { x: _rayOrigin.x, y: _rayOrigin.y, z: _rayOrigin.z },
             { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z }
           );
-        } else {
-          reusableRayRef.current.origin.x = _rayOrigin.x;
+        }
+        const excludeRb = isOnFoot ? footRbRef?.current ?? undefined : rickshawRbRef?.current ?? undefined;
+        let closestHitDist = maxDist;
+        for (const sideOff of [0, -0.45, 0.45]) {
+          reusableRayRef.current.origin.x = _rayOrigin.x + _right.x * sideOff;
           reusableRayRef.current.origin.y = _rayOrigin.y;
-          reusableRayRef.current.origin.z = _rayOrigin.z;
+          reusableRayRef.current.origin.z = _rayOrigin.z + _right.z * sideOff;
           reusableRayRef.current.dir.x = _rayDir.x;
           reusableRayRef.current.dir.y = _rayDir.y;
           reusableRayRef.current.dir.z = _rayDir.z;
+          const hit = world.castRay(
+            reusableRayRef.current,
+            maxDist,
+            true,
+            undefined,
+            undefined,
+            undefined,
+            excludeRb
+          );
+          if (hit && hit.timeOfImpact > 0.75 && hit.timeOfImpact < closestHitDist) {
+            closestHitDist = hit.timeOfImpact;
+          }
         }
-        const excludeRb = isOnFoot ? footRbRef?.current ?? undefined : rickshawRbRef?.current ?? undefined;
-        const hit = world.castRay(
-          reusableRayRef.current,
-          maxDist,
-          true,
-          undefined,
-          undefined,
-          undefined,
-          excludeRb
-        );
-        if (hit && hit.timeOfImpact > 0.75 && hit.timeOfImpact < maxDist) {
-          _desiredPos.copy(_rayOrigin).addScaledVector(_rayDir, Math.max(0.7, hit.timeOfImpact - 0.5));
+        if (closestHitDist < maxDist) {
+          _desiredPos.copy(_rayOrigin).addScaledVector(_rayDir, Math.max(0.7, closestHitDist - 0.52));
         }
       }
 

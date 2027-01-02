@@ -14,6 +14,7 @@ import { AutoRickshawModel } from "@/game/vehicles/AutoRickshawModel";
 import { RiggedCharacter } from "@/game/vehicles/RiggedCharacter";
 import { VEHICLE_BASE_STATS } from "@/game/config/constants";
 import { enforceVehicleRoadBoundary } from "@/game/physics/roadBoundaries";
+import { filletPathWaypoints } from "@/game/world/osm/roadSpline";
 import { useGameStore } from "@/stores/useGameStore";
 import { memeAudioEngine } from "@/game/audio/memeAudioEngine";
 import { soundEngine } from "@/game/audio/soundEngine";
@@ -1021,7 +1022,7 @@ const CompetitiveAutosInner: React.FC<InnerProps> = ({ mode, screen, arenaId, du
       ) {
         b.lastTargetKey = targetKey;
         b.replanTimer = 0.95 + bp.reactionSec;
-        b.waypoints = a.findPath(b.x, b.z, goalX, goalZ, avoidPos);
+        b.waypoints = filletPathWaypoints(a.findPath(b.x, b.z, goalX, goalZ, avoidPos), 5.2);
         b.wpIdx = 0;
       }
 
@@ -1100,7 +1101,14 @@ const CompetitiveAutosInner: React.FC<InnerProps> = ({ mode, screen, arenaId, du
         steerCmd = THREE.MathUtils.clamp(angErr * 1.45, -1, 1);
 
         let desiredSpdMs = MAX_BOT_SPEED_MS;
-        if (Math.abs(angErr) > 0.42) desiredSpdMs *= bp.cornerCaution;
+        // Lookahead braking for upcoming curved corners (prevents overshooting & sidewalk scraping!)
+        let upcomingBend = 0;
+        if (!directChase && b.wpIdx + 1 < b.waypoints.length) {
+          const nextWp = b.waypoints[b.wpIdx + 1];
+          const nextYaw = Math.atan2(nextWp[0] - steerTargetX, nextWp[1] - steerTargetZ);
+          upcomingBend = Math.abs(wrapAngle(nextYaw - desiredYaw));
+        }
+        if (Math.abs(angErr) > 0.36 || upcomingBend > 0.45) desiredSpdMs *= bp.cornerCaution;
         if (slowForPickup) {
           const dPick = Math.hypot(goalX - b.x, goalZ - b.z);
           desiredSpdMs = Math.min(
@@ -1135,7 +1143,7 @@ const CompetitiveAutosInner: React.FC<InnerProps> = ({ mode, screen, arenaId, du
       }
 
       const deltaFwd = THREE.MathUtils.clamp(targetAccel * dt, -28 * dt, Math.max(0.1, MAX_BOT_SPEED_MS - fwdSpd));
-      const deltaLat = -latSpd * Math.min(1, 7.8 * dt);
+      const deltaLat = -latSpd * Math.min(1, 11.2 * dt);
       rb.applyImpulse(
         {
           x: (_fwd.x * deltaFwd + _right.x * deltaLat) * actualMass,
@@ -1145,11 +1153,12 @@ const CompetitiveAutosInner: React.FC<InnerProps> = ({ mode, screen, arenaId, du
         true
       );
 
-      b.steerAngle = THREE.MathUtils.lerp(b.steerAngle, steerCmd, Math.min(1, dt * 9));
-      const speedTurnFactor = Math.min(1, Math.abs(fwdSpd) / 3.4);
-      const revSign = fwdSpd >= -0.2 ? 1 : -1;
-      const targetYawRate = b.steerAngle * VEHICLE_BASE_STATS.turnSpeed * speedTurnFactor * revSign;
-      const nextYawRate = THREE.MathUtils.lerp(rb.angvel().y, targetYawRate, Math.min(1, dt * 11));
+      b.steerAngle = THREE.MathUtils.lerp(b.steerAngle, steerCmd, Math.min(1, dt * 6.8));
+      const WHEELBASE_M = 1.81;
+      const frontWheelRad = b.steerAngle * 0.56;
+      const kinYaw = (fwdSpd / WHEELBASE_M) * Math.tan(frontWheelRad);
+      const targetYawRate = THREE.MathUtils.clamp(kinYaw, -VEHICLE_BASE_STATS.turnSpeed, VEHICLE_BASE_STATS.turnSpeed);
+      const nextYawRate = THREE.MathUtils.lerp(rb.angvel().y, targetYawRate, Math.min(1, dt * 9.0));
       rb.setAngvel({ x: 0, y: nextYawRate, z: 0 }, true);
 
       if (b.y < 0.25 && lv.y > 0.05 && lv.y < 0.85) {

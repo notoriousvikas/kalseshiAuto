@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useGameStore } from "@/stores/useGameStore";
 import { devTelemetryRef } from "@/game/optimization/devTelemetry";
 import { aiDebugSnapshotRef } from "@/game/ai/trafficState";
+import { mpNetRef, useMultiplayerStore } from "@/multiplayer/socketClient";
 
 export const DevTelemetryOverlay: React.FC = () => {
   const open = useGameStore((s) => s.devTelemetryOpen);
@@ -22,6 +23,8 @@ export const DevTelemetryOverlay: React.FC = () => {
 
   const fmt = (n: number) => n.toFixed(2);
   const aiSnap = aiDebugSnapshotRef.current;
+  const mpRoom = useMultiplayerStore.getState().room;
+  const mpPing = mpNetRef.pingMs;
 
   return (
     <div className="fixed right-20 top-44 z-30 w-80 bg-slate-950/90 border border-sky-400/60 rounded-2xl p-3 text-[11px] font-mono text-slate-200 shadow-2xl backdrop-blur-md">
@@ -56,6 +59,9 @@ export const DevTelemetryOverlay: React.FC = () => {
         <span>Slip: <strong className="text-white">{snap.vehicleSlipDeg.toFixed(1)}°</strong></span>
         <span>Lat G: <strong className="text-white">{snap.vehicleLatG.toFixed(2)}g</strong></span>
         <span className="col-span-2">Assets: <strong className={snap.failedAssets.length > 0 ? "text-red-400" : "text-emerald-400"}>{snap.loadedAssets}/{snap.totalAssets} ({snap.failedAssets.length} err)</strong></span>
+        {mpRoom && (
+          <span className="col-span-2">MP: <strong className="text-emerald-400">{mpRoom.code}</strong> ({mpRoom.players.length}p, {mpPing !== null ? `${mpPing}ms` : "—"})</span>
+        )}
       </div>
 
       <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1 text-[10px]">

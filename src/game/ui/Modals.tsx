@@ -606,8 +606,8 @@ export const Modals: React.FC = () => {
               <label className="block text-xs font-bold uppercase text-slate-400 mb-2">
                 Delhi Lighting Preset
               </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(["day", "sunset", "night"] as const).map((t) => (
+              <div className="grid grid-cols-4 gap-2">
+                {(["morning", "day", "sunset", "night"] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => updateSettings({ timeOfDay: t })}

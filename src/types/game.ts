@@ -7,11 +7,17 @@ export type GameMode =
   | "passenger_showdown"
   | "dash_race";
 
-export type CameraMode = "chase" | "first_person" | "menu";
+export type CameraMode =
+  | "chase"
+  | "close_chase"
+  | "wide_chase"
+  | "first_person"
+  | "front_view"
+  | "menu";
 
 export type GraphicsQuality = "auto" | "low" | "medium" | "high" | "ultra";
 
-export type TimeOfDay = "day" | "sunset" | "night";
+export type TimeOfDay = "morning" | "day" | "sunset" | "night";
 
 export type WeatherMode = "clear" | "rain";
 

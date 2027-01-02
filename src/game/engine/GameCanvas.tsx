@@ -293,6 +293,23 @@ export const GameCanvas: React.FC = () => {
           sunPos: [-42, 58, -36] as [number, number, number],
           exposure: 1.2,
         }
+      : timeOfDay === "morning"
+      ? {
+          // Crisp golden-apricot Delhi morning haze with soft long shadows
+          bg: "#E9CFA9",
+          fog: "#EED7B8",
+          fogNear: 72,
+          fogFar: 280,
+          ambient: 0.5,
+          ambientColor: "#FCE8C8",
+          hemiTop: "#9CC9EA",
+          hemiBot: "#7A6550",
+          hemiIntensity: 0.66,
+          sunIntensity: 2.25,
+          sunColor: "#FFE2B8",
+          sunPos: [-82, 28, 44] as [number, number, number],
+          exposure: 1.02,
+        }
       : timeOfDay === "sunset"
       ? {
           bg: "#E2A673",
@@ -310,18 +327,19 @@ export const GameCanvas: React.FC = () => {
           exposure: 1.06,
         }
       : {
-          bg: "#BBD7F0",
-          fog: "#D9E2EC",
-          fogNear: 78,
-          fogFar: 265,
-          ambient: 0.54,
+          // Balanced Delhi golden-afternoon daylight (rich sunlit-vs-shadow contrast!)
+          bg: "#B5D2EE",
+          fog: "#D8E4EF",
+          fogNear: 88,
+          fogFar: 320,
+          ambient: 0.52,
           ambientColor: "#FAF0DC",
-          hemiTop: "#84B9E8",
-          hemiBot: "#6C6458",
-          hemiIntensity: 0.6,
-          sunIntensity: 2.0,
-          sunColor: "#FFF5E4",
-          sunPos: [76, 62, 54] as [number, number, number],
+          hemiTop: "#85BFEA",
+          hemiBot: "#6E6150",
+          hemiIntensity: 0.62,
+          sunIntensity: 2.35,
+          sunColor: "#FFEAD0",
+          sunPos: [76, 54, 46] as [number, number, number],
           exposure: 1.0,
         };
 
@@ -348,7 +366,7 @@ export const GameCanvas: React.FC = () => {
       <Canvas
         shadows={graphics !== "low"}
         dpr={dpr}
-        camera={{ fov: 60, near: 0.2, far: 4800, position: [-0.2, 1.9, -13.0] }}
+        camera={{ fov: 60, near: 0.35, far: 2000, position: [-0.2, 1.9, -13.0] }}
         gl={{
           antialias: graphics !== "low",
           powerPreference: "high-performance",
@@ -367,9 +385,9 @@ export const GameCanvas: React.FC = () => {
         {timeOfDay !== "night" && weather !== "rain" && (
           <PlayerAnchoredSky
             sunPosition={lighting.sunPos}
-            turbidity={timeOfDay === "sunset" ? 8.5 : 4.2}
-            rayleigh={timeOfDay === "sunset" ? 2.2 : 1.1}
-            mieCoefficient={timeOfDay === "sunset" ? 0.015 : 0.005}
+            turbidity={timeOfDay === "sunset" ? 8.5 : timeOfDay === "morning" ? 6.2 : 4.2}
+            rayleigh={timeOfDay === "sunset" ? 2.2 : timeOfDay === "morning" ? 1.65 : 1.1}
+            mieCoefficient={timeOfDay === "sunset" ? 0.015 : timeOfDay === "morning" ? 0.009 : 0.005}
             mieDirectionalG={0.88}
           />
         )}
@@ -393,16 +411,16 @@ export const GameCanvas: React.FC = () => {
           <Environment resolution={128} frames={1}>
             <Lightformer
               form="rect"
-              intensity={timeOfDay === "night" ? 0.35 : timeOfDay === "sunset" ? 1.1 : 1.5}
-              color={timeOfDay === "sunset" ? "#89A9C9" : timeOfDay === "night" ? "#1E2F4A" : "#D6E9FA"}
+              intensity={timeOfDay === "night" ? 0.35 : timeOfDay === "sunset" ? 1.1 : timeOfDay === "morning" ? 1.35 : 1.55}
+              color={timeOfDay === "sunset" ? "#89A9C9" : timeOfDay === "night" ? "#1E2F4A" : timeOfDay === "morning" ? "#C6E0F5" : "#D6E9FA"}
               scale={[50, 26, 1]}
               position={[0, 18, 0]}
               rotation={[Math.PI / 2, 0, 0]}
             />
             <Lightformer
               form="rect"
-              intensity={timeOfDay === "sunset" ? 2.4 : timeOfDay === "night" ? 0.5 : 1.1}
-              color={timeOfDay === "sunset" ? "#FFC88A" : timeOfDay === "night" ? "#FBBF24" : "#FFF4DC"}
+              intensity={timeOfDay === "sunset" ? 2.4 : timeOfDay === "night" ? 0.5 : timeOfDay === "morning" ? 1.9 : 1.25}
+              color={timeOfDay === "sunset" ? "#FFC88A" : timeOfDay === "night" ? "#FBBF24" : timeOfDay === "morning" ? "#FFE4BA" : "#FFF4DC"}
               scale={[48, 10, 1]}
               position={[24, 5, 16]}
               rotation={[0, -Math.PI * 0.65, 0]}

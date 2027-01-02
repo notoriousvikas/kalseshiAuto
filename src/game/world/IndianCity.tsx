@@ -5,6 +5,8 @@ import { useFrame } from "@react-three/fiber";
 import { CuboidCollider, CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { CITY_HALF_SIZE, ROAD_COORDS, ROAD_WIDTH } from "@/game/config/constants";
+import { HUB_BLOCK_CORNER_RADIUS, HUB_BLOCK_HALF } from "@/game/physics/roadBoundaries";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BuildingData, HoardingData, getCityLayout } from "./cityGenerator";
 import { getPbrTextures } from "./pbrTextures";
 import { DelhiMetro } from "./DelhiMetro";
@@ -30,7 +32,11 @@ interface IndianCityProps {
   weather: WeatherMode;
 }
 
-const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.45, 0.45);
+const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.34, 0.34);
+const RAIN_ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.14, 0.14);
+const SIDEWALK_NORMAL_SCALE = new THREE.Vector2(0.42, 0.42);
+const FACADE_NORMAL_SCALE = new THREE.Vector2(0.55, 0.55);
+const CONCRETE_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
 const CENTRAL_INTERSECTIONS: Array<[number, number]> = [
   [-56, -56], [0, -56], [56, -56],
   [-56, 0],   [0, 0],   [56, 0],
@@ -113,24 +119,385 @@ const ChaiSteamWisps: React.FC = () => {
   );
 };
 
-// All 16 South City Hub city blocks between ROAD_COORDS (-112, -56, 0, 56, 112), each 42x42m (edges at rc ± 7.0m)
+// All 16 South City Hub blocks between ROAD_COORDS (-112, -56, 0, 56, 112), rounded fillet R = 5.5m!
 const BLOCK_CENTERS = [-84, -28, 28, 84] as const;
-const KERB_HALF_LEN = 20.8;
-const KERB_SEGMENTS: Array<{ x: number; z: number; rotY: number; isYellow: boolean }> = [];
-for (const bx of BLOCK_CENTERS) {
-  for (const bz of BLOCK_CENTERS) {
-    // 4 edges per block (N, S, E, W), each split into 6 alternating yellow/black painted 7m concrete curb segments
-    for (let s = 0; s < 6; s++) {
-      const off = -17.5 + s * 7.0;
-      KERB_SEGMENTS.push({ x: bx + off, z: bz - KERB_HALF_LEN, rotY: Math.PI / 2, isYellow: s % 2 === 0 });
-      KERB_SEGMENTS.push({ x: bx + off, z: bz + KERB_HALF_LEN, rotY: Math.PI / 2, isYellow: s % 2 === 1 });
-      KERB_SEGMENTS.push({ x: bx - KERB_HALF_LEN, z: bz + off, rotY: 0, isYellow: s % 2 === 0 });
-      KERB_SEGMENTS.push({ x: bx + KERB_HALF_LEN, z: bz + off, rotY: 0, isYellow: s % 2 === 1 });
+const BLK_H = HUB_BLOCK_HALF; // 21.0m
+const BLK_R = HUB_BLOCK_CORNER_RADIUS; // 5.5m
+const BLK_INNER = BLK_H - BLK_R; // 15.5m
+
+/** Build 1 merged raised sidewalk apron + 1 merged continuous yellow-black curved curb ring for all 16 rounded blocks */
+function buildRoundedBlocksGeometry(): {
+  sidewalks: THREE.BufferGeometry | null;
+  curbs: THREE.BufferGeometry | null;
+} {
+  const swGeos: THREE.BufferGeometry[] = [];
+  const curbPos: number[] = [];
+  const curbCol: number[] = [];
+  const curbIdx: number[] = [];
+  const cYellow = new THREE.Color("#D4A71F");
+  const cDark = new THREE.Color("#222933");
+
+  const corners: Array<{ cx: number; cz: number; a0: number }> = [
+    { cx: BLK_INNER, cz: BLK_INNER, a0: 0 },
+    { cx: -BLK_INNER, cz: BLK_INNER, a0: Math.PI / 2 },
+    { cx: -BLK_INNER, cz: -BLK_INNER, a0: Math.PI },
+    { cx: BLK_INNER, cz: -BLK_INNER, a0: Math.PI * 1.5 },
+  ];
+  const arcSteps = 8;
+  const curbHalfW = 0.22;
+  const curbH = 0.13;
+
+  for (const bx of BLOCK_CENTERS) {
+    for (const bz of BLOCK_CENTERS) {
+      // Sample closed rounded rectangle perimeter in (x, z)
+      const ring: Array<[number, number]> = [];
+      for (const c of corners) {
+        for (let s = 0; s <= arcSteps; s++) {
+          const a = c.a0 + (s / arcSteps) * (Math.PI / 2);
+          ring.push([bx + c.cx + Math.cos(a) * BLK_R, bz + c.cz + Math.sin(a) * BLK_R]);
+        }
+      }
+
+      // 1. Rounded sidewalk apron ShapeGeometry
+      const sh = new THREE.Shape();
+      sh.moveTo(ring[0][0], -ring[0][1]);
+      for (let i = 1; i < ring.length; i++) sh.lineTo(ring[i][0], -ring[i][1]);
+      sh.closePath();
+      const sg = new THREE.ShapeGeometry(sh);
+      sg.rotateX(-Math.PI / 2);
+      sg.translate(0, 0.019, 0);
+      // World-metric sidewalk paving UVs
+      const uv = sg.attributes.uv as THREE.BufferAttribute;
+      const pos = sg.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 14, pos.getZ(i) / 14);
+      uv.needsUpdate = true;
+      const nonIdx = sg.index ? sg.toNonIndexed() : sg;
+      if (nonIdx !== sg) sg.dispose();
+      swGeos.push(nonIdx);
+
+      // 2. Continuous alternating yellow/charcoal painted curb ring (flat top + outer face)
+      let accLen = 0;
+      const n = ring.length;
+      for (let i = 0; i < n; i++) {
+        const p0 = ring[i];
+        const p1 = ring[(i + 1) % n];
+        const dx = p1[0] - p0[0];
+        const dz = p1[1] - p0[1];
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 0.01) continue;
+        // Outward normal for clockwise +Z-down / +X-right ring
+        const nx = dz / segLen;
+        const nz = -dx / segLen;
+        const col = Math.floor(accLen / 4.2) % 2 === 0 ? cYellow : cDark;
+        accLen += segLen;
+
+        const base = curbPos.length / 3;
+        const x0i = p0[0] - nx * curbHalfW;
+        const z0i = p0[1] - nz * curbHalfW;
+        const x0o = p0[0] + nx * curbHalfW;
+        const z0o = p0[1] + nz * curbHalfW;
+        const x1i = p1[0] - nx * curbHalfW;
+        const z1i = p1[1] - nz * curbHalfW;
+        const x1o = p1[0] + nx * curbHalfW;
+        const z1o = p1[1] + nz * curbHalfW;
+
+        // Top face (4 verts)
+        curbPos.push(x0i, curbH, z0i, x0o, curbH, z0o, x1i, curbH, z1i, x1o, curbH, z1o);
+        // Outer vertical face (4 verts)
+        curbPos.push(x0o, 0, z0o, x0o, curbH, z0o, x1o, 0, z1o, x1o, curbH, z1o);
+        for (let k = 0; k < 8; k++) curbCol.push(col.r, col.g, col.b);
+        curbIdx.push(
+          base, base + 2, base + 1, base + 1, base + 2, base + 3,
+          base + 4, base + 5, base + 6, base + 5, base + 7, base + 6
+        );
+      }
     }
   }
+
+  const sidewalks = swGeos.length ? mergeGeometries(swGeos, false) : null;
+  swGeos.forEach((g) => g.dispose());
+  const curbs = new THREE.BufferGeometry();
+  curbs.setAttribute("position", new THREE.Float32BufferAttribute(curbPos, 3));
+  curbs.setAttribute("color", new THREE.Float32BufferAttribute(curbCol, 3));
+  curbs.setIndex(curbIdx);
+  curbs.computeVertexNormals();
+  return { sidewalks, curbs };
 }
-const KERB_YELLOW_COUNT = KERB_SEGMENTS.filter((k) => k.isYellow).length;
-const KERB_DARK_COUNT = KERB_SEGMENTS.length - KERB_YELLOW_COUNT;
+
+/** Build authentic Delhi road surface details in 3 merged geometries: white stop bars/lane arrows, cast-iron manholes, roadside drains */
+function buildDelhiRoadDetails(): {
+  paintMarks: THREE.BufferGeometry | null;
+  manholes: THREE.BufferGeometry | null;
+  drains: THREE.BufferGeometry | null;
+} {
+  const paintGeos: THREE.BufferGeometry[] = [];
+  const mhGeos: THREE.BufferGeometry[] = [];
+  const drainGeos: THREE.BufferGeometry[] = [];
+
+  const pushQuad = (arr: THREE.BufferGeometry[], x: number, z: number, w: number, d: number, y: number, rotY = 0) => {
+    const g = new THREE.PlaneGeometry(w, d);
+    g.rotateX(-Math.PI / 2);
+    if (rotY) g.rotateY(rotY);
+    g.translate(x, y, z);
+    const nonIdx = g.index ? g.toNonIndexed() : g;
+    if (nonIdx !== g) g.dispose();
+    arr.push(nonIdx);
+  };
+
+  const pushArrow = (x: number, z: number, rotY: number) => {
+    // Simple painted straight arrow shaft + head (2 merged non-indexed tris/quads)
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.18, -1.3);
+    sh.lineTo(0.18, -1.3);
+    sh.lineTo(0.18, 0.3);
+    sh.lineTo(0.55, 0.3);
+    sh.lineTo(0, 1.35);
+    sh.lineTo(-0.55, 0.3);
+    sh.lineTo(-0.18, 0.3);
+    sh.closePath();
+    const g = new THREE.ShapeGeometry(sh);
+    g.rotateX(-Math.PI / 2);
+    g.rotateY(rotY);
+    g.translate(x, 0.022, z);
+    const nonIdx = g.index ? g.toNonIndexed() : g;
+    if (nonIdx !== g) g.dispose();
+    paintGeos.push(nonIdx);
+  };
+
+  for (const [ix, iz] of CENTRAL_INTERSECTIONS) {
+    // Stop bars just behind zebra crossings on all 4 approaches
+    pushQuad(paintGeos, ix, iz + 10.6, 12.2, 0.42, 0.021);
+    pushQuad(paintGeos, ix, iz - 10.6, 12.2, 0.42, 0.021);
+    pushQuad(paintGeos, ix + 10.6, iz, 0.42, 12.2, 0.021);
+    pushQuad(paintGeos, ix - 10.6, iz, 0.42, 12.2, 0.021);
+
+    // Painted directional lane arrows on left-hand Delhi approaches
+    pushArrow(ix - 3.3, iz - 15.2, Math.PI);     // Heading -Z
+    pushArrow(ix + 3.3, iz + 15.2, 0);           // Heading +Z
+    pushArrow(ix + 15.2, iz - 3.3, Math.PI / 2); // Heading +X
+    pushArrow(ix - 15.2, iz + 3.3, -Math.PI / 2);// Heading -X
+  }
+
+  // Subtle cast-iron circular manhole covers along grid avenues
+  for (const rc of ROAD_COORDS) {
+    for (let pos = -84; pos <= 84; pos += 56) {
+      const g = new THREE.CircleGeometry(0.46, 12);
+      g.rotateX(-Math.PI / 2);
+      g.translate(rc + 1.8, 0.018, pos + 20);
+      const nonIdx = g.index ? g.toNonIndexed() : g;
+      if (nonIdx !== g) g.dispose();
+      mhGeos.push(nonIdx);
+    }
+  }
+
+  // Roadside storm drainage grates tucked right against block curbs
+  for (const bx of BLOCK_CENTERS) {
+    for (const bz of BLOCK_CENTERS) {
+      pushQuad(drainGeos, bx - 20.3, bz - 6, 0.58, 1.35, 0.018);
+      pushQuad(drainGeos, bx + 20.3, bz + 6, 0.58, 1.35, 0.018);
+    }
+  }
+
+  const paintMarks = paintGeos.length ? mergeGeometries(paintGeos, false) : null;
+  const manholes = mhGeos.length ? mergeGeometries(mhGeos, false) : null;
+  const drains = drainGeos.length ? mergeGeometries(drainGeos, false) : null;
+  [...paintGeos, ...mhGeos, ...drainGeos].forEach((g) => g.dispose());
+  return { paintMarks, manholes, drains };
+}
+
+/** Build authentic sagging Delhi overhead cables, market bunting pennants & curb-base contact AO (3 draw calls total!) */
+function buildDelhiStreetAtmosphere(): {
+  cables: THREE.BufferGeometry | null;
+  bunting: THREE.BufferGeometry | null;
+  curbAo: THREE.BufferGeometry | null;
+} {
+  const cablePts: number[] = [];
+  const pushCable = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, sag: number) => {
+    const segs = 10;
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      const s0 = Math.sin(t0 * Math.PI) * sag;
+      const s1 = Math.sin(t1 * Math.PI) * sag;
+      cablePts.push(
+        x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0 - s0, z0 + (z1 - z0) * t0,
+        x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1 - s1, z0 + (z1 - z0) * t1
+      );
+    }
+  };
+
+  // High overhead Delhi feeder wires flanking avenues & crossing side bays (clear of Metro viaduct!)
+  for (const z of [-76, -34, -22, 22, 34, 76]) {
+    pushCable(-7.8, 6.2, z, -7.8, 6.2, z + 26, 0.58);
+    pushCable(7.8, 6.2, z, 7.8, 6.2, z + 26, 0.58);
+    pushCable(-7.8, 6.55, z, -7.8, 6.55, z + 26, 0.72);
+    pushCable(7.8, 6.55, z, 7.8, 6.55, z + 26, 0.72);
+  }
+  // Cross-road overhead cable drops over secondary east-west & north-south market lanes
+  for (const rc of [-56, 56]) {
+    for (const off of [-36, -20, 20, 36]) {
+      pushCable(rc - 7.8, 6.8, off, rc + 7.8, 6.8, off, 0.85);
+      pushCable(rc - 7.8, 7.1, off, rc + 7.8, 7.1, off, 1.05);
+      pushCable(off, 6.8, rc - 7.8, off, 6.8, rc + 7.8, 0.85);
+    }
+  }
+  // Overhead side-to-side cables across main avenue north & south of spawn (above auto, well clear of viaduct bottom 7.26m)
+  for (const z of [-28, -42, 28, 42]) {
+    pushCable(-11.8, 5.4, z, -2.9, 5.8, z, 0.42);
+    pushCable(2.9, 5.8, z, 11.8, 5.4, z, 0.42);
+  }
+  const cables = new THREE.BufferGeometry();
+  cables.setAttribute("position", new THREE.Float32BufferAttribute(cablePts, 3));
+
+  // Colorful festive Indian market triangular bunting pennants (saffron / marigold / magenta / teal)
+  const bPos: number[] = [];
+  const bCol: number[] = [];
+  const palette = [
+    new THREE.Color("#F97316"),
+    new THREE.Color("#FACC15"),
+    new THREE.Color("#EC4899"),
+    new THREE.Color("#14B8A6"),
+  ];
+  const addBuntingSpan = (x0: number, z0: number, x1: number, z1: number, y: number, sag: number, count: number) => {
+    for (let i = 0; i < count; i++) {
+      const tA = (i + 0.1) / count;
+      const tB = (i + 0.9) / count;
+      const tM = (i + 0.5) / count;
+      const yA = y - Math.sin(tA * Math.PI) * sag;
+      const yB = y - Math.sin(tB * Math.PI) * sag;
+      const yM = y - Math.sin(tM * Math.PI) * sag - 0.34;
+      bPos.push(
+        x0 + (x1 - x0) * tA, yA, z0 + (z1 - z0) * tA,
+        x0 + (x1 - x0) * tB, yB, z0 + (z1 - z0) * tB,
+        x0 + (x1 - x0) * tM, yM, z0 + (z1 - z0) * tM
+      );
+      const col = palette[i % palette.length];
+      bCol.push(col.r, col.g, col.b, col.r, col.g, col.b, col.r, col.g, col.b);
+    }
+  };
+  for (const z of [-34, -46]) {
+    addBuntingSpan(-11.2, z, -3.1, z, 5.95, 0.38, 11);
+    addBuntingSpan(3.1, z, 11.2, z, 5.95, 0.38, 11);
+  }
+  addBuntingSpan(-63.8, -32, -48.2, -32, 5.7, 0.65, 16);
+  addBuntingSpan(-63.8, -22, -48.2, -22, 5.7, 0.65, 16);
+  const bunting = new THREE.BufferGeometry();
+  bunting.setAttribute("position", new THREE.Float32BufferAttribute(bPos, 3));
+  bunting.setAttribute("color", new THREE.Float32BufferAttribute(bCol, 3));
+  bunting.computeVertexNormals();
+
+  // Curbside Contact AO Strips around all 16 South Hub rounded blocks (grounds curbs, parked sedans & walls!)
+  const aoPos: number[] = [];
+  const aoCol: number[] = [];
+  const aoIdx: number[] = [];
+  let av = 0;
+  const aoW = 0.85;
+  const corners = [
+    { cx: BLK_INNER, cz: BLK_INNER, a0: 0 },
+    { cx: -BLK_INNER, cz: BLK_INNER, a0: Math.PI / 2 },
+    { cx: -BLK_INNER, cz: -BLK_INNER, a0: Math.PI },
+    { cx: BLK_INNER, cz: -BLK_INNER, a0: Math.PI * 1.5 },
+  ];
+  for (const bx of BLOCK_CENTERS) {
+    for (const bz of BLOCK_CENTERS) {
+      const ring: Array<[number, number]> = [];
+      for (const c of corners) {
+        for (let s = 0; s <= 6; s++) {
+          const a = c.a0 + (s / 6) * (Math.PI / 2);
+          ring.push([bx + c.cx + Math.cos(a) * BLK_R, bz + c.cz + Math.sin(a) * BLK_R]);
+        }
+      }
+      for (let i = 0; i < ring.length; i++) {
+        const p0 = ring[i];
+        const p1 = ring[(i + 1) % ring.length];
+        const dx = p1[0] - p0[0];
+        const dz = p1[1] - p0[1];
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = dz / len;
+        const nz = -dx / len;
+        aoPos.push(
+          p0[0], 0.015, p0[1],
+          p0[0] + nx * aoW, 0.015, p0[1] + nz * aoW,
+          p1[0], 0.015, p1[1],
+          p1[0] + nx * aoW, 0.015, p1[1] + nz * aoW
+        );
+        // Dark silt shade at curb base fading out to white (Multiply or alpha? Standard alpha black via vertex? Wait: use basic black transparent? No, keep vertex colors on white->dark not possible w/o alpha! So use 2-color alpha canvas map OR simpler dark tint mesh!)
+        aoCol.push(0.05, 0.05, 0.06, 0.05, 0.05, 0.06, 0.05, 0.05, 0.06, 0.05, 0.05, 0.06);
+        aoIdx.push(av, av + 1, av + 2, av + 1, av + 3, av + 2);
+        av += 4;
+      }
+    }
+  }
+  const curbAo = new THREE.BufferGeometry();
+  curbAo.setAttribute("position", new THREE.Float32BufferAttribute(aoPos, 3));
+  curbAo.setAttribute("color", new THREE.Float32BufferAttribute(aoCol, 3));
+  curbAo.setIndex(aoIdx);
+  curbAo.computeVertexNormals();
+  return { cables, bunting, curbAo };
+}
+
+/** Build 4 smooth curved 90-degree Outer Ring Road corner quadrant ribbons (centered ±122, ±122, R=26m) */
+function buildOuterRingCorners(): THREE.BufferGeometry | null {
+  const parts: THREE.BufferGeometry[] = [];
+  const rMid = 26;
+  const hw = ROAD_WIDTH / 2;
+  const steps = 16;
+  const quads: Array<{ cx: number; cz: number; a0: number }> = [
+    { cx: 122, cz: 122, a0: 0 },
+    { cx: -122, cz: 122, a0: Math.PI / 2 },
+    { cx: -122, cz: -122, a0: Math.PI },
+    { cx: 122, cz: -122, a0: Math.PI * 1.5 },
+  ];
+  for (const q of quads) {
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const idx: number[] = [];
+    for (let s = 0; s <= steps; s++) {
+      const a = q.a0 + (s / steps) * (Math.PI / 2);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      pos.push(q.cx + ca * (rMid - hw), 0.011, q.cz + sa * (rMid - hw));
+      pos.push(q.cx + ca * (rMid + hw), 0.011, q.cz + sa * (rMid + hw));
+      norm.push(0, 1, 0, 0, 1, 0);
+      if (s < steps) {
+        const b = s * 2;
+        idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+    g.setIndex(idx);
+    const nonIdx = g.index ? g.toNonIndexed() : g;
+    if (nonIdx !== g) g.dispose();
+    parts.push(nonIdx);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
+/** Precompute 4 straight + 12 curved corner chord collider specs per rounded block (exact 1:1 with visual curb!) */
+const CORNER_CHORD_SPECS: Array<{ dx: number; dz: number; rotY: number; halfLen: number }> = [];
+const _cAngles = [15, 45, 75].map((d) => (d * Math.PI) / 180);
+const _chordHalfLen = BLK_R * Math.sin(Math.PI / 12) + 0.08;
+const _chordRad = BLK_R * Math.cos(Math.PI / 12);
+for (const [sx, sz, baseA] of [
+  [1, 1, 0],
+  [-1, 1, Math.PI / 2],
+  [-1, -1, Math.PI],
+  [1, -1, Math.PI * 1.5],
+] as const) {
+  for (const off of _cAngles) {
+    const a = baseA + off;
+    CORNER_CHORD_SPECS.push({
+      dx: sx * BLK_INNER + Math.cos(a) * _chordRad,
+      dz: sz * BLK_INNER + Math.sin(a) * _chordRad,
+      rotY: -a,
+      halfLen: _chordHalfLen,
+    });
+  }
+}
 
 function createSignTexture(
   text: string,
@@ -333,9 +700,11 @@ const ModularBuilding: React.FC<{
               ? textures?.commercialFacadeMap ?? null
               : textures?.facadeMap ?? null
           }
+          normalMap={isCommercial ? null : textures?.facadeNormal ?? null}
+          normalScale={FACADE_NORMAL_SCALE}
           color={b.color}
-          roughness={isCommercial ? 0.34 : 0.78}
-          metalness={isCommercial ? 0.36 : 0.02}
+          roughness={isCommercial ? 0.32 : 0.82}
+          metalness={isCommercial ? 0.38 : 0.02}
           emissive={isNight ? "#FFFFFF" : "#000000"}
           emissiveMap={
             isNight
@@ -455,9 +824,26 @@ export const IndianCity: React.FC<IndianCityProps> = ({
   const isNight = timeOfDay === "night";
   const isRain = weather === "rain";
 
+  // Merged rounded-block sidewalk, painted curved curb & outer ring corner meshes (3 draw calls total!)
+  const roundedBlocks = useMemo(() => buildRoundedBlocksGeometry(), []);
+  const outerRingCorners = useMemo(() => buildOuterRingCorners(), []);
+  const roadDetails = useMemo(() => buildDelhiRoadDetails(), []);
+  const streetAtmo = useMemo(() => buildDelhiStreetAtmosphere(), []);
+  useEffect(() => {
+    return () => {
+      roundedBlocks.sidewalks?.dispose();
+      roundedBlocks.curbs?.dispose();
+      outerRingCorners?.dispose();
+      roadDetails.paintMarks?.dispose();
+      roadDetails.manholes?.dispose();
+      roadDetails.drains?.dispose();
+      streetAtmo.cables?.dispose();
+      streetAtmo.bunting?.dispose();
+      streetAtmo.curbAo?.dispose();
+    };
+  }, [roundedBlocks, outerRingCorners, roadDetails, streetAtmo]);
+
   // InstancedMesh refs (drastic draw-call savings across the entire 360x360m city!)
-  const kerbYellowRef = useRef<THREE.InstancedMesh>(null);
-  const kerbDarkRef = useRef<THREE.InstancedMesh>(null);
   const lampPoleRef = useRef<THREE.InstancedMesh>(null);
   const lampArmRef = useRef<THREE.InstancedMesh>(null);
   const lampHeadRef = useRef<THREE.InstancedMesh>(null);
@@ -531,22 +917,6 @@ export const IndianCity: React.FC<IndianCityProps> = ({
   // Populate all InstancedMeshes once
   useEffect(() => {
     const dummy = new THREE.Object3D();
-
-    if (kerbYellowRef.current && kerbDarkRef.current) {
-      let yi = 0;
-      let di = 0;
-      for (let i = 0; i < KERB_SEGMENTS.length; i++) {
-        const k = KERB_SEGMENTS[i];
-        dummy.position.set(k.x, 0.09, k.z);
-        dummy.rotation.set(0, k.rotY, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        if (k.isYellow) kerbYellowRef.current.setMatrixAt(yi++, dummy.matrix);
-        else kerbDarkRef.current.setMatrixAt(di++, dummy.matrix);
-      }
-      kerbYellowRef.current.instanceMatrix.needsUpdate = true;
-      kerbDarkRef.current.instanceMatrix.needsUpdate = true;
-    }
 
     if (lampPoleRef.current && lampArmRef.current && lampHeadRef.current && lampWireRef.current) {
       layout.lightPoles.forEach((lp, idx) => {
@@ -681,68 +1051,144 @@ export const IndianCity: React.FC<IndianCityProps> = ({
         <CuboidCollider args={[1, 6, CITY_HALF_SIZE]} position={[CITY_HALF_SIZE, 3, 0]} />
       </RigidBody>
 
-      {/* Sidewalk / Earth Ground Plane */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
+      {/* Sidewalk / Earth Ground Under-Plane (pushed cleanly below asphalt to eliminate Z-fighting!) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.04, 0]} receiveShadow>
         <planeGeometry args={[CITY_HALF_SIZE * 2, CITY_HALF_SIZE * 2]} />
         <meshStandardMaterial
           map={textures?.sidewalkMap ?? null}
+          normalMap={textures?.sidewalkNormal ?? null}
+          normalScale={SIDEWALK_NORMAL_SCALE}
           color="#9A948A"
           roughness={isRain ? 0.38 : 0.92}
         />
       </mesh>
 
-      {/* Textured PBR Asphalt Roads */}
+      {/* Textured PBR Asphalt Roads (layered cleanly with polygonOffset — ZERO flickering seams!) */}
       {ROAD_COORDS.map((coord) => (
         <React.Fragment key={`road-${coord}`}>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[coord, 0.01, 0]} receiveShadow>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[coord, 0.008, 0]} receiveShadow>
             <planeGeometry args={[ROAD_WIDTH, CITY_HALF_SIZE * 1.8]} />
             <meshStandardMaterial
               map={textures?.asphaltMap ?? null}
               normalMap={textures?.asphaltNormal ?? null}
-              normalScale={ASPHALT_NORMAL_SCALE}
+              normalScale={isRain ? RAIN_ASPHALT_NORMAL_SCALE : ASPHALT_NORMAL_SCALE}
               roughnessMap={
                 isRain ? textures?.asphaltRoughness ?? null : textures?.asphaltDryRoughness ?? null
               }
-              roughness={isRain ? 0.16 : 0.88}
-              metalness={isRain ? 0.35 : 0.02}
+              roughness={isRain ? 0.24 : 0.88}
+              metalness={isRain ? 0.22 : 0.02}
               envMapIntensity={isRain ? 1.8 : 0.85}
             />
           </mesh>
-          <mesh rotation={[-Math.PI / 2, 0, Math.PI / 2]} position={[0, 0.015, coord]} receiveShadow>
+          <mesh rotation={[-Math.PI / 2, 0, Math.PI / 2]} position={[0, 0.009, coord]} receiveShadow>
             <planeGeometry args={[ROAD_WIDTH, CITY_HALF_SIZE * 1.8]} />
             <meshStandardMaterial
               map={textures?.asphaltMap ?? null}
               normalMap={textures?.asphaltNormal ?? null}
-              normalScale={ASPHALT_NORMAL_SCALE}
+              normalScale={isRain ? RAIN_ASPHALT_NORMAL_SCALE : ASPHALT_NORMAL_SCALE}
               roughnessMap={
                 isRain ? textures?.asphaltRoughness ?? null : textures?.asphaltDryRoughness ?? null
               }
-              roughness={isRain ? 0.16 : 0.88}
-              metalness={isRain ? 0.35 : 0.02}
+              roughness={isRain ? 0.24 : 0.88}
+              metalness={isRain ? 0.22 : 0.02}
               envMapIntensity={isRain ? 1.8 : 0.85}
+              polygonOffset
+              polygonOffsetFactor={-1}
+              polygonOffsetUnits={-1}
             />
           </mesh>
         </React.Fragment>
       ))}
 
-      {/* Complete 1:1 Continuous Instanced Yellow-Black Delhi Curbs framing ALL 16 blocks (2 draw calls!) */}
-      <instancedMesh ref={kerbYellowRef} args={[undefined, undefined, KERB_YELLOW_COUNT]} receiveShadow>
-        <boxGeometry args={[0.44, 0.18, 7.0]} />
-        <meshStandardMaterial color="#D4A71F" roughness={0.86} />
-      </instancedMesh>
-      <instancedMesh ref={kerbDarkRef} args={[undefined, undefined, KERB_DARK_COUNT]} receiveShadow>
-        <boxGeometry args={[0.44, 0.18, 7.0]} />
-        <meshStandardMaterial color="#222933" roughness={0.86} />
-      </instancedMesh>
+      {/* Flush Dark Asphalt Intersection Junction Pads (25 junctions — clean turning apron, hides crossing lines!) */}
+      {ROAD_COORDS.flatMap((ix) =>
+        ROAD_COORDS.map((iz) => (
+          <mesh
+            key={`junc-${ix}-${iz}`}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[ix, 0.013, iz]}
+            receiveShadow
+          >
+            <planeGeometry args={[ROAD_WIDTH + 3.2, ROAD_WIDTH + 3.2]} />
+            <meshStandardMaterial
+              color="#2A303A"
+              roughness={isRain ? 0.18 : 0.88}
+              metalness={isRain ? 0.32 : 0.03}
+              polygonOffset
+              polygonOffsetFactor={-2}
+              polygonOffsetUnits={-2}
+            />
+          </mesh>
+        ))
+      )}
 
-      {/* Physical Low Concrete Curb Rim Colliders matching visual curbs 1:1 around all 16 city blocks */}
+      {/* Smooth Rounded-Corner Sidewalks & Continuous Painted Yellow-Black Curbs (R = 5.5m, 2 draw calls!) */}
+      {roundedBlocks.sidewalks && (
+        <mesh geometry={roundedBlocks.sidewalks} receiveShadow>
+          <meshStandardMaterial
+            map={textures?.sidewalkMap ?? null}
+            normalMap={textures?.sidewalkNormal ?? null}
+            normalScale={SIDEWALK_NORMAL_SCALE}
+            color="#9D968A"
+            roughness={isRain ? 0.38 : 0.9}
+          />
+        </mesh>
+      )}
+      {/* Sagging Overhead Delhi Utility Wires, Festive Market Bunting & Curbside Contact AO (3 draw calls!) */}
+      {inSouthHub && streetAtmo.cables && (
+        <lineSegments geometry={streetAtmo.cables}>
+          <lineBasicMaterial color="#181C22" transparent opacity={0.82} />
+        </lineSegments>
+      )}
+      {inSouthHub && streetAtmo.bunting && (
+        <mesh geometry={streetAtmo.bunting}>
+          <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.78} />
+        </mesh>
+      )}
+      {inSouthHub && streetAtmo.curbAo && (
+        <mesh geometry={streetAtmo.curbAo}>
+          <meshBasicMaterial color="#0A0D12" transparent opacity={0.22} depthWrite={false} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+        </mesh>
+      )}
+      {roundedBlocks.curbs && (
+        <mesh geometry={roundedBlocks.curbs} receiveShadow castShadow={false}>
+          <meshStandardMaterial vertexColors roughness={0.86} />
+        </mesh>
+      )}
+
+      {/* Authentic Delhi Stop Bars, Lane Direction Arrows, Manholes & Roadside Storm Drains (3 draw calls!) */}
+      {roadDetails.paintMarks && (
+        <mesh geometry={roadDetails.paintMarks}>
+          <meshStandardMaterial color="#E2E8F0" roughness={0.78} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
+        </mesh>
+      )}
+      {roadDetails.manholes && (
+        <mesh geometry={roadDetails.manholes}>
+          <meshStandardMaterial color="#3E4754" roughness={0.58} metalness={0.52} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>
+      )}
+      {roadDetails.drains && (
+        <mesh geometry={roadDetails.drains}>
+          <meshStandardMaterial color="#1B2129" roughness={0.55} metalness={0.65} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>
+      )}
+
+      {/* Physical Rounded-Corner Concrete Curb Colliders (straight edges + 3 chord segments per corner arc!) */}
       <RigidBody type="fixed" colliders={false} friction={0.4} restitution={0.05}>
         {BLOCK_CENTERS.flatMap((bx) =>
           BLOCK_CENTERS.flatMap((bz) => [
-            <CuboidCollider key={`c-n-${bx}-${bz}`} args={[20.8, 0.24, 0.22]} position={[bx, 0.24, bz - 20.8]} />,
-            <CuboidCollider key={`c-s-${bx}-${bz}`} args={[20.8, 0.24, 0.22]} position={[bx, 0.24, bz + 20.8]} />,
-            <CuboidCollider key={`c-w-${bx}-${bz}`} args={[0.22, 0.24, 20.8]} position={[bx - 20.8, 0.24, bz]} />,
-            <CuboidCollider key={`c-e-${bx}-${bz}`} args={[0.22, 0.24, 20.8]} position={[bx + 20.8, 0.24, bz]} />,
+            <CuboidCollider key={`c-n-${bx}-${bz}`} args={[BLK_INNER, 0.24, 0.22]} position={[bx, 0.24, bz - BLK_H]} />,
+            <CuboidCollider key={`c-s-${bx}-${bz}`} args={[BLK_INNER, 0.24, 0.22]} position={[bx, 0.24, bz + BLK_H]} />,
+            <CuboidCollider key={`c-w-${bx}-${bz}`} args={[0.22, 0.24, BLK_INNER]} position={[bx - BLK_H, 0.24, bz]} />,
+            <CuboidCollider key={`c-e-${bx}-${bz}`} args={[0.22, 0.24, BLK_INNER]} position={[bx + BLK_H, 0.24, bz]} />,
+            ...CORNER_CHORD_SPECS.map((cs, ci) => (
+              <CuboidCollider
+                key={`c-arc-${bx}-${bz}-${ci}`}
+                args={[0.22, 0.24, cs.halfLen]}
+                position={[bx + cs.dx, 0.24, bz + cs.dz]}
+                rotation={[0, cs.rotY, 0]}
+              />
+            )),
           ])
         )}
       </RigidBody>
@@ -750,9 +1196,9 @@ export const IndianCity: React.FC<IndianCityProps> = ({
       {/* Street-Side Delhi Shopkeepers & Auto Stand Waiting Commuters (Real Rigged Characters) */}
       {(
         [
-          { pos: [-8.2, 0, -34] as [number, number, number], ry: 0.4, charId: "babu" as const, mode: "interact" as const },
-          { pos: [11.6, 0, 19.5] as [number, number, number], ry: -Math.PI / 2, charId: "raju" as const, mode: "idle" as const },
-          { pos: [8.4, 0, 42] as [number, number, number], ry: -0.6, charId: "vikram" as const, mode: "idle" as const },
+          { pos: [-9.2, 0.02, -34] as [number, number, number], ry: 0.4, charId: "babu" as const, mode: "interact" as const },
+          { pos: [11.6, 0.02, 19.5] as [number, number, number], ry: -Math.PI / 2, charId: "raju" as const, mode: "idle" as const },
+          { pos: [9.0, 0.02, 42] as [number, number, number], ry: -0.6, charId: "vikram" as const, mode: "idle" as const },
         ]
       ).map((npc, idx) => (
         <group key={`street-npc-${idx}`} position={npc.pos} rotation={[0, npc.ry, 0]}>
@@ -760,17 +1206,25 @@ export const IndianCity: React.FC<IndianCityProps> = ({
         </group>
       ))}
 
-      {/* Zebra Crossings at the 9 Central Intersections */}
-      {CENTRAL_INTERSECTIONS.map(([ix, iz], idx) => (
-        <mesh
-          key={`zebra-${idx}`}
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[ix, 0.022, iz + ROAD_WIDTH / 2 + 1.5]}
-        >
-          <planeGeometry args={[ROAD_WIDTH * 0.85, 2.4]} />
-          <meshStandardMaterial map={textures?.zebraMap ?? null} roughness={0.82} />
-        </mesh>
-      ))}
+      {/* 4-Way Zebra Crossings at the 9 Central Intersections (all 4 approaches!) */}
+      {CENTRAL_INTERSECTIONS.flatMap(([ix, iz], idx) => [
+        <mesh key={`zebra-s-${idx}`} rotation={[-Math.PI / 2, 0, 0]} position={[ix, 0.017, iz + ROAD_WIDTH / 2 + 2.2]}>
+          <planeGeometry args={[ROAD_WIDTH * 0.85, 2.2]} />
+          <meshStandardMaterial map={textures?.zebraMap ?? null} roughness={0.82} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>,
+        <mesh key={`zebra-n-${idx}`} rotation={[-Math.PI / 2, 0, 0]} position={[ix, 0.017, iz - ROAD_WIDTH / 2 - 2.2]}>
+          <planeGeometry args={[ROAD_WIDTH * 0.85, 2.2]} />
+          <meshStandardMaterial map={textures?.zebraMap ?? null} roughness={0.82} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>,
+        <mesh key={`zebra-e-${idx}`} rotation={[-Math.PI / 2, 0, Math.PI / 2]} position={[ix + ROAD_WIDTH / 2 + 2.2, 0.017, iz]}>
+          <planeGeometry args={[ROAD_WIDTH * 0.85, 2.2]} />
+          <meshStandardMaterial map={textures?.zebraMap ?? null} roughness={0.82} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>,
+        <mesh key={`zebra-w-${idx}`} rotation={[-Math.PI / 2, 0, Math.PI / 2]} position={[ix - ROAD_WIDTH / 2 - 2.2, 0.017, iz]}>
+          <planeGeometry args={[ROAD_WIDTH * 0.85, 2.2]} />
+          <meshStandardMaterial map={textures?.zebraMap ?? null} roughness={0.82} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+        </mesh>,
+      ])}
 
       {/* CONNAUGHT PLACE LANDSCAPED CENTRAL ROUNDABOUT (Replaces primitive red/yellow cone!) */}
       <group position={[0, 0, 0]}>
@@ -923,14 +1377,14 @@ export const IndianCity: React.FC<IndianCityProps> = ({
         </RigidBody>
       </group>
 
-      {/* Outer Ring Road Bypass */}
+      {/* Outer Ring Road Bypass with 4 Smooth Curved 90-Degree Corners (R = 26m!) */}
       {[
-        [0, -148, CITY_HALF_SIZE * 1.8, ROAD_WIDTH],
-        [0, 148, CITY_HALF_SIZE * 1.8, ROAD_WIDTH],
-        [-148, 0, ROAD_WIDTH, CITY_HALF_SIZE * 1.8],
-        [148, 0, ROAD_WIDTH, CITY_HALF_SIZE * 1.8],
+        [0, -148, 244, ROAD_WIDTH],
+        [0, 148, 244, ROAD_WIDTH],
+        [-148, 0, ROAD_WIDTH, 244],
+        [148, 0, ROAD_WIDTH, 244],
       ].map(([x, z, w, d], idx) => (
-        <mesh key={`ring-${idx}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.012, z]} receiveShadow>
+        <mesh key={`ring-${idx}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.011, z]} receiveShadow>
           <planeGeometry args={[w, d]} />
           <meshStandardMaterial
             color="#2A2F38"
@@ -939,6 +1393,15 @@ export const IndianCity: React.FC<IndianCityProps> = ({
           />
         </mesh>
       ))}
+      {outerRingCorners && (
+        <mesh geometry={outerRingCorners} receiveShadow>
+          <meshStandardMaterial
+            color="#2A2F38"
+            roughness={isRain ? 0.22 : 0.88}
+            metalness={isRain ? 0.28 : 0.04}
+          />
+        </mesh>
+      )}
 
       {/* Delhi Metro Elevated Viaduct, Station & Blue Line Train */}
       <DelhiMetro castShadows={castShadows} isNight={isNight} />
@@ -962,7 +1425,7 @@ export const IndianCity: React.FC<IndianCityProps> = ({
           key={`sig-${idx}`}
           type="fixed"
           colliders={false}
-          position={[ix + ROAD_WIDTH / 2 + 1.0, 0, iz + ROAD_WIDTH / 2 + 1.0]}
+          position={[ix + ROAD_WIDTH / 2 + 2.2, 0, iz + ROAD_WIDTH / 2 + 2.2]}
         >
           <CylinderCollider args={[2.0, 0.22]} position={[0, 2.0, 0]} />
           <GlbPropMesh type="traffic_light" castShadow={false} />
@@ -1015,15 +1478,15 @@ export const IndianCity: React.FC<IndianCityProps> = ({
         <RigidBody type="fixed">
           <mesh position={[0, 1.35, -10]} rotation={[0.25, 0, 0]} receiveShadow castShadow={castShadows}>
             <boxGeometry args={[9, 0.5, 11.5]} />
-            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} color="#7D848F" roughness={0.88} />
+            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} normalMap={textures?.concreteNormal ?? null} normalScale={CONCRETE_NORMAL_SCALE} color="#7D848F" roughness={0.88} />
           </mesh>
           <mesh position={[0, 2.7, 0]} receiveShadow castShadow={castShadows}>
             <boxGeometry args={[9, 0.5, 9]} />
-            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} color="#646B75" roughness={0.88} />
+            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} normalMap={textures?.concreteNormal ?? null} normalScale={CONCRETE_NORMAL_SCALE} color="#646B75" roughness={0.88} />
           </mesh>
           <mesh position={[0, 1.35, 10]} rotation={[-0.25, 0, 0]} receiveShadow castShadow={castShadows}>
             <boxGeometry args={[9, 0.5, 11.5]} />
-            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} color="#7D848F" roughness={0.88} />
+            <meshStandardMaterial map={textures?.concreteViaductMap ?? null} normalMap={textures?.concreteNormal ?? null} normalScale={CONCRETE_NORMAL_SCALE} color="#7D848F" roughness={0.88} />
           </mesh>
         </RigidBody>
       </group>

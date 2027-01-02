@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { getPbrTextures } from "@/game/world/pbrTextures";
 import { registerOsmRoadDataset } from "@/game/physics/roadBoundaries";
+import { buildRoadCenterlines, buildSmoothRoadRibbon } from "./roadSpline";
 import { RealisticFoliage } from "@/game/world/RealisticFoliage";
 import { GlbPropMesh } from "@/game/world/GlbPropMesh";
 import { GlbVehicleMesh, GlbVehicleType, VEHICLE_SPECS } from "@/game/vehicles/GlbVehicleMesh";
@@ -24,7 +25,8 @@ interface OsmIndiaGateProps {
   castShadows: boolean;
 }
 
-const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.45, 0.45);
+const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.32, 0.32);
+const SANDSTONE_NORMAL_SCALE = new THREE.Vector2(0.72, 0.72);
 const ACTIVE_VISUAL_RADIUS = 720;
 const COLLIDER_ENTER_RADIUS = 300;
 const COLLIDER_EXIT_RADIUS = 340;
@@ -241,6 +243,7 @@ function buildBuildingGeo(b: OsmBuilding): THREE.BufferGeometry | null {
 /** Monumental 42m Bharatpur & Red Sandstone India Gate Triumphal Arch + Amar Jawan Jyoti */
 const IndiaGateMonument: React.FC<{ isNight: boolean }> = React.memo(({ isNight }) => {
   const flameRef = useRef<THREE.Mesh>(null);
+  const textures = useMemo(() => getPbrTextures(), []);
   const plaqueTex = useMemo(
     () => makeBannerTex("INDIA GATE • इंडिया गेट", "1914 — 1919 • ALL INDIA WAR MEMORIAL", "#6F3E28", "#FDE68A"),
     []
@@ -254,16 +257,19 @@ const IndiaGateMonument: React.FC<{ isNight: boolean }> = React.memo(({ isNight 
     }
   });
 
+  const ssMap = textures?.sandstoneMap ?? null;
+  const ssNorm = textures?.sandstoneNormal ?? null;
+
   return (
     <group position={[IG_ORIGIN_X, 0, IG_ORIGIN_Z]} rotation={[0, KARTAVYA_YAW, 0]}>
       {/* Circular Red-Sandstone Ceremonial Forecourt */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.055, 0]} receiveShadow>
         <circleGeometry args={[42, 48]} />
-        <meshStandardMaterial color="#B56C4A" roughness={0.86} />
+        <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#B56C4A" roughness={0.86} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.075, 0]} receiveShadow>
         <ringGeometry args={[18, 22, 48]} />
-        <meshStandardMaterial color="#DCC3A1" roughness={0.82} />
+        <meshStandardMaterial map={ssMap} color="#DCC3A1" roughness={0.82} />
       </mesh>
 
       {/* Solid Left & Right Sandstone Piers */}
@@ -278,17 +284,17 @@ const IndiaGateMonument: React.FC<{ isNight: boolean }> = React.memo(({ isNight 
           <React.Fragment key={px}>
             <mesh position={[px, 2.4, 0]} castShadow receiveShadow>
               <boxGeometry args={[10.2, 4.8, 10.2]} />
-              <meshStandardMaterial color="#A34F35" roughness={0.82} />
+              <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#A34F35" roughness={0.84} />
             </mesh>
             {/* Main Monumental Shafts */}
             <mesh position={[px, 16.5, 0]} castShadow receiveShadow>
               <boxGeometry args={[8.4, 24.5, 8.6]} />
-              <meshStandardMaterial color="#D9B68B" roughness={0.78} />
+              <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#DFBE95" roughness={0.8} />
             </mesh>
             {/* Recessed Vertical Side Niches */}
             <mesh position={[px * 1.18, 13.5, 0]}>
               <boxGeometry args={[4.2, 14, 4.2]} />
-              <meshStandardMaterial color="#8F4C33" roughness={0.84} />
+              <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#8F4C33" roughness={0.84} />
             </mesh>
           </React.Fragment>
         ))}
@@ -296,17 +302,17 @@ const IndiaGateMonument: React.FC<{ isNight: boolean }> = React.memo(({ isNight 
         {/* Upper Coffered Arch Bridge & Attics */}
         <mesh position={[0, 31.2, 0]} castShadow receiveShadow>
           <boxGeometry args={[26.8, 7.6, 9.0]} />
-          <meshStandardMaterial color="#D9B68B" roughness={0.76} />
+          <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#DFBE95" roughness={0.78} />
         </mesh>
         {/* Classic Arch Voussoir Frame spanning cleanly across the top (+Y) */}
         <mesh position={[0, 23.1, 0]} rotation={[Math.PI / 2, Math.PI / 2, 0]}>
           <cylinderGeometry args={[4.3, 4.3, 8.8, 24, 1, true, 0, Math.PI]} />
-          <meshStandardMaterial color="#9E6240" roughness={0.8} side={THREE.DoubleSide} />
+          <meshStandardMaterial map={ssMap} color="#9E6240" roughness={0.8} side={THREE.DoubleSide} />
         </mesh>
         {/* Deep Agra Red Cornice Band */}
         <mesh position={[0, 35.4, 0]} castShadow>
           <boxGeometry args={[28.4, 1.5, 10.4]} />
-          <meshStandardMaterial color="#8C422B" roughness={0.78} />
+          <meshStandardMaterial map={ssMap} normalMap={ssNorm} normalScale={SANDSTONE_NORMAL_SCALE} color="#8C422B" roughness={0.8} />
         </mesh>
         {/* Stepped Attic & Eternal Flame Cupola Bowl */}
         <mesh position={[0, 38.0, 0]} castShadow>
@@ -598,27 +604,29 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
   const roadGeos = useMemo(() => {
     if (!data) return null;
     const buckets: Record<"major" | "minor" | "service", THREE.BufferGeometry[]> = { major: [], minor: [], service: [] };
-    for (const r of data.roads) {
+    for (let ri = 0; ri < data.roads.length; ri++) {
+      const r = data.roads[ri];
       const layer =
         r.highway === "primary" || r.highway === "secondary" || r.highway === "trunk"
           ? "major"
           : r.highway === "tertiary" || r.highway === "residential" || r.highway === "unclassified"
           ? "minor"
           : "service";
-      const g = buildRoadRibbon(r.pts, r.width, layer === "major" ? 0.022 : layer === "minor" ? 0.017 : 0.012);
+      const micro = (ri % 12) * 0.0014;
+      const g = buildSmoothRoadRibbon(r.pts, r.width, (layer === "major" ? 0.028 : layer === "minor" ? 0.017 : 0.010) + micro * 0.6);
       if (g) buckets[layer].push(g);
     }
     const major = buckets.major.length ? mergeGeometries(buckets.major, false) : null;
     const minor = buckets.minor.length ? mergeGeometries(buckets.minor, false) : null;
     const service = buckets.service.length ? mergeGeometries(buckets.service, false) : null;
-    const stripes = buildCenterlines(data.roads);
+    const stripes = buildRoadCenterlines(data.roads, 9.5, 0.056, 0.052);
     [...buckets.major, ...buckets.minor, ...buckets.service].forEach((g) => g.dispose());
     return { major, minor, service, stripes };
   }, [data]);
 
   const parkGeo = useMemo(() => {
     if (!data) return null;
-    const geos = data.parks.map((pk) => buildPolygonGeo(pk.pts, 0.038, 36)).filter(Boolean) as THREE.BufferGeometry[];
+    const geos = data.parks.map((pk) => buildPolygonGeo(pk.pts, 0.044, 36)).filter(Boolean) as THREE.BufferGeometry[];
     const merged = geos.length ? mergeGeometries(geos, false) : null;
     geos.forEach((g) => g.dispose());
     return merged;
@@ -710,24 +718,31 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
     }
   }, [data, showDetail, streamCenter, visibleBundles.length, chunkBundles.length, colliderKeys.length]);
 
-  // Realistic branching Lutyens avenue trees lining Kartavya Path & India Gate Park
-  const vistaTrees = useMemo(
-    () => [
-      { x: IG_ORIGIN_X - 310, z: IG_ORIGIN_Z - 52, scale: 1.08, species: "banyan_tree" as const, rotY: 0.4 },
-      { x: IG_ORIGIN_X - 310, z: IG_ORIGIN_Z + 44, scale: 1.05, species: "neem_tree" as const, rotY: 1.9 },
-      { x: IG_ORIGIN_X - 220, z: IG_ORIGIN_Z - 64, scale: 1.04, species: "peepal_tree" as const, rotY: 2.5 },
-      { x: IG_ORIGIN_X - 220, z: IG_ORIGIN_Z + 56, scale: 1.02, species: "banyan_tree" as const, rotY: 0.8 },
-      { x: IG_ORIGIN_X - 135, z: IG_ORIGIN_Z - 72, scale: 0.98, species: "neem_tree" as const, rotY: 3.1 },
-      { x: IG_ORIGIN_X - 135, z: IG_ORIGIN_Z + 66, scale: 1.0, species: "peepal_tree" as const, rotY: 1.2 },
-      { x: IG_ORIGIN_X + 68, z: IG_ORIGIN_Z - 72, scale: 1.04, species: "palm_tree" as const, rotY: 0.5 },
-      { x: IG_ORIGIN_X + 72, z: IG_ORIGIN_Z + 76, scale: 1.04, species: "palm_tree" as const, rotY: 2.4 },
-      { x: IG_ORIGIN_X + 124, z: IG_ORIGIN_Z - 140, scale: 1.06, species: "banyan_tree" as const, rotY: 1.6 },
-      { x: IG_ORIGIN_X + 190, z: IG_ORIGIN_Z - 210, scale: 1.02, species: "neem_tree" as const, rotY: 3.8 },
-      { x: IG_ORIGIN_X + 205, z: IG_ORIGIN_Z + 96, scale: 1.0, species: "peepal_tree" as const, rotY: 0.9 },
-      { x: IG_ORIGIN_X - 60, z: IG_ORIGIN_Z + 124, scale: 1.05, species: "neem_tree" as const, rotY: 2.2 },
-    ],
-    []
-  );
+  // Lush symmetrical Lutyens Jamun/Neem/Peepal tree-lined Kartavya Path avenues & Central Vista lawns
+  const vistaTrees = useMemo(() => {
+    const out: Array<{ x: number; z: number; scale: number; species: "neem_tree" | "banyan_tree" | "peepal_tree" | "palm_tree"; rotY: number }> = [
+      { x: IG_ORIGIN_X + 68, z: IG_ORIGIN_Z - 72, scale: 1.04, species: "palm_tree", rotY: 0.5 },
+      { x: IG_ORIGIN_X + 72, z: IG_ORIGIN_Z + 76, scale: 1.04, species: "palm_tree", rotY: 2.4 },
+      { x: IG_ORIGIN_X + 124, z: IG_ORIGIN_Z - 140, scale: 1.06, species: "banyan_tree", rotY: 1.6 },
+      { x: IG_ORIGIN_X + 190, z: IG_ORIGIN_Z - 210, scale: 1.02, species: "neem_tree", rotY: 3.8 },
+      { x: IG_ORIGIN_X + 205, z: IG_ORIGIN_Z + 96, scale: 1.0, species: "peepal_tree", rotY: 0.9 },
+      { x: IG_ORIGIN_X - 60, z: IG_ORIGIN_Z + 124, scale: 1.05, species: "neem_tree", rotY: 2.2 },
+    ];
+    // Iconic dual tree-lined ceremonial rows flanking Kartavya Path (shifted along KARTAVYA_YAW slope!)
+    const rowOffsets = [-316, -280, -244, -208, -172, -136, -100, -72];
+    rowOffsets.forEach((dx, i) => {
+      const zCenter = IG_ORIGIN_Z + dx * 0.0587;
+      const spA = i % 3 === 0 ? "banyan_tree" : i % 2 === 0 ? "neem_tree" : "peepal_tree";
+      const spB = i % 3 === 1 ? "banyan_tree" : i % 2 === 0 ? "peepal_tree" : "neem_tree";
+      out.push({ x: IG_ORIGIN_X + dx, z: zCenter - 26, scale: 0.96 + (i % 3) * 0.08, species: spA, rotY: i * 1.1 });
+      out.push({ x: IG_ORIGIN_X + dx, z: zCenter + 26, scale: 0.96 + ((i + 1) % 3) * 0.08, species: spB, rotY: i * 1.7 + 0.5 });
+      if (i % 2 === 0) {
+        out.push({ x: IG_ORIGIN_X + dx - 14, z: zCenter - 52, scale: 1.08, species: "neem_tree", rotY: i * 2.1 });
+        out.push({ x: IG_ORIGIN_X + dx - 14, z: zCenter + 52, scale: 1.08, species: "peepal_tree", rotY: i * 0.8 });
+      }
+    });
+    return out;
+  }, []);
 
   // Expressway Connector linking South Hub South Gate [112, 180] -> Kartavya Path West [509.55, 1609.13]
   const exLen = Math.hypot(509.55 - 112, 1609.13 - 180);
@@ -811,6 +826,9 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
                 roughnessMap={isRain ? igTex.asphaltWet : igTex.asphaltDry}
                 roughness={isRain ? 0.18 : 0.88}
                 metalness={isRain ? 0.34 : 0.02}
+                polygonOffset
+                polygonOffsetFactor={-1}
+                polygonOffsetUnits={-1}
                 side={THREE.DoubleSide}
               />
             </mesh>
@@ -827,7 +845,7 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
           )}
           {roadGeos?.stripes && (
             <mesh geometry={roadGeos.stripes}>
-              <meshBasicMaterial color="#EAB308" side={THREE.DoubleSide} />
+              <meshBasicMaterial color="#EAB308" polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} side={THREE.DoubleSide} />
             </mesh>
           )}
 
@@ -885,7 +903,7 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
             </group>
           )}
 
-          {/* Branching Central Vista Avenue Trees */}
+          {/* Branching Central Vista Avenue Trees + Heritage Kartavya Path Lamp Posts */}
           <RealisticFoliage
             trees={vistaTrees}
             bougainvilleas={[]}
@@ -893,6 +911,29 @@ export const OsmIndiaGate: React.FC<OsmIndiaGateProps> = ({ timeOfDay, weather, 
             graphics="medium"
             castShadows={castShadows}
           />
+          {[-300, -264, -228, -192, -156, -120, -84].flatMap((dx) => {
+            const zc = IG_ORIGIN_Z + dx * 0.0587;
+            return [-12.2, 12.2].map((offZ) => (
+              <group key={`ig-lamp-${dx}-${offZ}`} position={[IG_ORIGIN_X + dx, 0, zc + offZ]}>
+                <mesh position={[0, 2.7, 0]}>
+                  <cylinderGeometry args={[0.08, 0.14, 5.4, 8]} />
+                  <meshStandardMaterial color="#1F242B" metalness={0.75} roughness={0.36} />
+                </mesh>
+                <mesh position={[0, 5.45, 0]}>
+                  <boxGeometry args={[0.14, 0.12, 0.85]} />
+                  <meshStandardMaterial color="#1F242B" metalness={0.75} roughness={0.36} />
+                </mesh>
+                <mesh position={[0, 5.62, -0.34]}>
+                  <sphereGeometry args={[0.16, 10, 8]} />
+                  <meshBasicMaterial color={isNight ? "#FEF08A" : "#E5E7EB"} />
+                </mesh>
+                <mesh position={[0, 5.62, 0.34]}>
+                  <sphereGeometry args={[0.16, 10, 8]} />
+                  <meshBasicMaterial color={isNight ? "#FEF08A" : "#E5E7EB"} />
+                </mesh>
+              </group>
+            ));
+          })}
 
           {/* Real OSM Traffic Signals */}
           {data.signals.map((sig) => (

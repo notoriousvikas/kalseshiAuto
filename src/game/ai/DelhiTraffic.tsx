@@ -53,6 +53,20 @@ interface TrafficAgent {
   halfH: number;
   halfL: number;
   roundaboutRadius: number;
+  activeTurn?: {
+    p0x: number;
+    p0z: number;
+    p1x: number;
+    p1z: number;
+    p2x: number;
+    p2z: number;
+    t: number;
+    len: number;
+    nextAxis: "x" | "z";
+    nextDir: 1 | -1;
+    nextLaneCoord: number;
+    exitPos: number;
+  } | null;
 }
 
 interface PedestrianAgent {
@@ -153,8 +167,8 @@ const INITIAL_TRAFFIC: InitialTrafficSpec[] = [
 
 const INITIAL_PEDS: Omit<PedestrianAgent, "state" | "stopReason" | "idleTimer">[] = [
   // Sidewalk patrols & zebra crossings
-  { id: "ped-1", charId: "priya", role: "patrol", axis: "z", sidewalkCoord: -8.6, pos: -40, minPos: -108, maxPos: 108, dir: 1, speed: 1.65 },
-  { id: "ped-2", charId: "vikram", role: "patrol", axis: "z", sidewalkCoord: 8.6, pos: 26, minPos: -108, maxPos: 108, dir: -1, speed: 1.85 },
+  { id: "ped-1", charId: "priya", role: "patrol", axis: "z", sidewalkCoord: -9.1, pos: -40, minPos: -108, maxPos: 108, dir: 1, speed: 1.65 },
+  { id: "ped-2", charId: "vikram", role: "patrol", axis: "z", sidewalkCoord: 9.1, pos: 26, minPos: -108, maxPos: 108, dir: -1, speed: 1.85 },
   { id: "ped-3", charId: "raju", role: "patrol", axis: "x", sidewalkCoord: -47.2, pos: -30, minPos: -108, maxPos: 108, dir: 1, speed: 1.75 },
   { id: "ped-4", charId: "babu", role: "patrol", axis: "x", sidewalkCoord: 47.2, pos: 44, minPos: -108, maxPos: 108, dir: -1, speed: 1.8 },
   { id: "ped-5", charId: "priya", role: "patrol", axis: "z", sidewalkCoord: -64.8, pos: -10, minPos: -108, maxPos: 108, dir: 1, speed: 1.65 },
@@ -487,79 +501,127 @@ export const DelhiTraffic: React.FC<{ isNight: boolean }> = ({ isNight }) => {
         a.stuckTimer = 0;
       }
 
-      // Advance along lane & apply smooth intersection turning (skip turning on outer bicycle shoulders)
+      // Advance along curved Bézier turn arc OR straight lane (ZERO instant teleport snapping at intersections!)
       const prevX = a.worldX;
       const prevZ = a.worldZ;
-      if (a.currentSpeed > 0.05) {
-        a.pos += a.dir * a.currentSpeed * dt;
-        if (a.pos > 142) {
-          a.pos = -142;
-          a.lastTurnCoord = undefined;
-        }
-        if (a.pos < -142) {
-          a.pos = 142;
-          a.lastTurnCoord = undefined;
-        }
+      let nx = prevX;
+      let nz = prevZ;
+      let inRoundabout = false;
 
-        // Occasional turning at intersections away from (0,0) roundabout
-        if (a.kind !== "city_bus" && a.kind !== "bicycle" && a.turnCooldown <= 0) {
-          for (const rc of ROAD_COORDS) {
-            if (rc === 0 && Math.abs(a.laneCoord) < 7) continue; // Arc around roundabout instead!
-            if (Math.abs(a.pos - rc) < 0.65 && a.lastTurnCoord !== rc) {
-              a.lastTurnCoord = rc;
-              if (Math.random() < 0.22) {
-                const newAxis = a.axis === "z" ? "x" : "z";
-                const newDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-                const laneOffset =
-                  newAxis === "z" ? (newDir === 1 ? 3.4 : -3.4) : newDir === 1 ? -3.4 : 3.4;
-                const candX = newAxis === "x" ? a.laneCoord : rc + laneOffset;
-                const candZ = newAxis === "z" ? a.laneCoord : rc + laneOffset;
-                // Refuse turn if destination spot would overlap player or another vehicle
-                const clearOfPlayer = Math.hypot(candX - playerPos[0], candZ - playerPos[2]) > 7.5;
-                const clearOfCars = agents.every(
-                  (other, oi) => oi === i || Math.hypot(candX - other.worldX, candZ - other.worldZ) > 6.5
-                );
-                if (clearOfPlayer && clearOfCars) {
-                  a.state = "TURN";
-                  a.axis = newAxis;
-                  a.dir = newDir;
-                  a.pos = a.laneCoord;
-                  a.laneCoord = rc + laneOffset;
-                  a.turnCooldown = 2.0;
+      if (a.activeTurn) {
+        const tn = a.activeTurn;
+        // Gently slow down through intersection turning arcs for believable cornering
+        const turnCap = Math.min(a.maxSpeed, 6.4);
+        if (a.currentSpeed > turnCap) {
+          a.currentSpeed = Math.max(turnCap, a.currentSpeed - a.brake * dt);
+        }
+        if (a.currentSpeed > 0.05) {
+          tn.t = Math.min(1, tn.t + (a.currentSpeed * dt) / Math.max(1.0, tn.len));
+        }
+        const omt = 1 - tn.t;
+        nx = omt * omt * tn.p0x + 2 * omt * tn.t * tn.p1x + tn.t * tn.t * tn.p2x;
+        nz = omt * omt * tn.p0z + 2 * omt * tn.t * tn.p1z + tn.t * tn.t * tn.p2z;
+        a.state = "TURN";
+        if (tn.t >= 1) {
+          a.axis = tn.nextAxis;
+          a.dir = tn.nextDir;
+          a.laneCoord = tn.nextLaneCoord;
+          a.pos = tn.exitPos;
+          a.activeTurn = null;
+          a.turnCooldown = 2.4;
+        }
+      } else {
+        if (a.currentSpeed > 0.05) {
+          a.pos += a.dir * a.currentSpeed * dt;
+          if (a.pos > 142) {
+            a.pos = -142;
+            a.lastTurnCoord = undefined;
+          }
+          if (a.pos < -142) {
+            a.pos = 142;
+            a.lastTurnCoord = undefined;
+          }
+
+          // Initiate smooth quadratic Bézier turn arc when approaching an intersection (7.8m before center!)
+          if (a.kind !== "city_bus" && a.kind !== "bicycle" && a.turnCooldown <= 0) {
+            for (const rc of ROAD_COORDS) {
+              if (rc === 0 && Math.abs(a.laneCoord) < 7) continue; // Arc around roundabout instead!
+              const distToCenter = (rc - a.pos) * a.dir;
+              if (distToCenter > 4.2 && distToCenter < 8.4 && a.lastTurnCoord !== rc) {
+                a.lastTurnCoord = rc;
+                if (Math.random() < 0.24) {
+                  const newAxis: "x" | "z" = a.axis === "z" ? "x" : "z";
+                  const newDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+                  const laneOffset =
+                    newAxis === "z" ? (newDir === 1 ? 3.4 : -3.4) : newDir === 1 ? -3.4 : 3.4;
+                  const nextLane = rc + laneOffset;
+                  const exitPos = a.laneCoord + newDir * 7.8;
+                  const p0x = a.axis === "x" ? a.pos : a.laneCoord;
+                  const p0z = a.axis === "z" ? a.pos : a.laneCoord;
+                  const p1x = a.axis === "x" ? rc : a.laneCoord;
+                  const p1z = a.axis === "z" ? rc : a.laneCoord;
+                  const p2x = newAxis === "x" ? exitPos : nextLane;
+                  const p2z = newAxis === "z" ? exitPos : nextLane;
+
+                  // Refuse turn if curve midpoint/exit hits player, another car, or leaves asphalt
+                  const midX = 0.25 * p0x + 0.5 * p1x + 0.25 * p2x;
+                  const midZ = 0.25 * p0z + 0.5 * p1z + 0.25 * p2z;
+                  const onRoadArc = isPointOnDrivableRoad(midX, midZ) && isPointOnDrivableRoad(p2x, p2z);
+                  const clearOfPlayer = Math.hypot(midX - playerPos[0], midZ - playerPos[2]) > 7.0;
+                  const clearOfCars = agents.every(
+                    (other, oi) => oi === i || Math.hypot(p2x - other.worldX, p2z - other.worldZ) > 6.5
+                  );
+                  if (onRoadArc && clearOfPlayer && clearOfCars) {
+                    const arcLen = Math.hypot(p1x - p0x, p1z - p0z) + Math.hypot(p2x - p1x, p2z - p1z);
+                    a.activeTurn = {
+                      p0x,
+                      p0z,
+                      p1x,
+                      p1z,
+                      p2x,
+                      p2z,
+                      t: 0,
+                      len: Math.max(4.5, arcLen * 0.88),
+                      nextAxis: newAxis,
+                      nextDir: newDir,
+                      nextLaneCoord: nextLane,
+                      exitPos,
+                    };
+                    a.state = "TURN";
+                  }
                 }
+                break;
               }
-              break;
             }
           }
         }
-      }
 
-      // Compute world position with smooth circular deflection around central (0,0) fountain roundabout!
-      let nx = a.axis === "x" ? a.pos : a.laneCoord;
-      let nz = a.axis === "z" ? a.pos : a.laneCoord;
-      let inRoundabout = false;
+        // Compute world position with smooth circular deflection around central (0,0) fountain roundabout!
+        nx = a.axis === "x" ? a.pos : a.laneCoord;
+        nz = a.axis === "z" ? a.pos : a.laneCoord;
 
-      if (a.axis === "z" && Math.abs(a.laneCoord) < 7 && Math.abs(nz) < a.roundaboutRadius + 2.2) {
-        const arcZone = a.roundaboutRadius + 1.8;
-        if (Math.abs(nz) < arcZone) {
-          const zClamped = Math.min(a.roundaboutRadius, Math.abs(nz));
-          const neededX = Math.sqrt(Math.max(0, a.roundaboutRadius * a.roundaboutRadius - zClamped * zClamped));
-          const blend = 1 - Math.max(0, (Math.abs(nz) - a.roundaboutRadius * 0.65) / (arcZone - a.roundaboutRadius * 0.65));
-          const sideSign = a.laneCoord >= 0 ? 1 : -1;
-          const targetX = sideSign * Math.max(Math.abs(a.laneCoord), neededX);
-          nx = THREE.MathUtils.lerp(a.laneCoord, targetX, THREE.MathUtils.clamp(blend, 0, 1));
-          inRoundabout = Math.abs(nx) > Math.abs(a.laneCoord) + 0.12;
-        }
-      } else if (a.axis === "x" && Math.abs(a.laneCoord) < 7 && Math.abs(nx) < a.roundaboutRadius + 2.2) {
-        const arcZone = a.roundaboutRadius + 1.8;
-        if (Math.abs(nx) < arcZone) {
-          const xClamped = Math.min(a.roundaboutRadius, Math.abs(nx));
-          const neededZ = Math.sqrt(Math.max(0, a.roundaboutRadius * a.roundaboutRadius - xClamped * xClamped));
-          const blend = 1 - Math.max(0, (Math.abs(nx) - a.roundaboutRadius * 0.65) / (arcZone - a.roundaboutRadius * 0.65));
-          const sideSign = a.laneCoord >= 0 ? 1 : -1;
-          const targetZ = sideSign * Math.max(Math.abs(a.laneCoord), neededZ);
-          nz = THREE.MathUtils.lerp(a.laneCoord, targetZ, THREE.MathUtils.clamp(blend, 0, 1));
-          inRoundabout = Math.abs(nz) > Math.abs(a.laneCoord) + 0.12;
+        if (a.axis === "z" && Math.abs(a.laneCoord) < 7 && Math.abs(nz) < a.roundaboutRadius + 2.2) {
+          const arcZone = a.roundaboutRadius + 1.8;
+          if (Math.abs(nz) < arcZone) {
+            const zClamped = Math.min(a.roundaboutRadius, Math.abs(nz));
+            const neededX = Math.sqrt(Math.max(0, a.roundaboutRadius * a.roundaboutRadius - zClamped * zClamped));
+            const blend = 1 - Math.max(0, (Math.abs(nz) - a.roundaboutRadius * 0.65) / (arcZone - a.roundaboutRadius * 0.65));
+            const sideSign = a.laneCoord >= 0 ? 1 : -1;
+            const targetX = sideSign * Math.max(Math.abs(a.laneCoord), neededX);
+            nx = THREE.MathUtils.lerp(a.laneCoord, targetX, THREE.MathUtils.clamp(blend, 0, 1));
+            inRoundabout = Math.abs(nx) > Math.abs(a.laneCoord) + 0.12;
+          }
+        } else if (a.axis === "x" && Math.abs(a.laneCoord) < 7 && Math.abs(nx) < a.roundaboutRadius + 2.2) {
+          const arcZone = a.roundaboutRadius + 1.8;
+          if (Math.abs(nx) < arcZone) {
+            const xClamped = Math.min(a.roundaboutRadius, Math.abs(nx));
+            const neededZ = Math.sqrt(Math.max(0, a.roundaboutRadius * a.roundaboutRadius - xClamped * xClamped));
+            const blend = 1 - Math.max(0, (Math.abs(nx) - a.roundaboutRadius * 0.65) / (arcZone - a.roundaboutRadius * 0.65));
+            const sideSign = a.laneCoord >= 0 ? 1 : -1;
+            const targetZ = sideSign * Math.max(Math.abs(a.laneCoord), neededZ);
+            nz = THREE.MathUtils.lerp(a.laneCoord, targetZ, THREE.MathUtils.clamp(blend, 0, 1));
+            inRoundabout = Math.abs(nz) > Math.abs(a.laneCoord) + 0.12;
+          }
         }
       }
 
@@ -601,7 +663,7 @@ export const DelhiTraffic: React.FC<{ isNight: boolean }> = ({ isNight }) => {
           : a.currentSpeed < 0.05
           ? a.yaw
           : computeLaneYaw(a.axis, a.dir);
-      a.yaw = moveLen >= 6.0 ? targetYaw : lerpAngle(a.yaw, targetYaw, Math.min(1, dt * 8));
+      a.yaw = moveLen >= 6.0 ? targetYaw : lerpAngle(a.yaw, targetYaw, Math.min(1, dt * 6.5));
 
       a.worldX = nx;
       a.worldZ = nz;
@@ -795,7 +857,7 @@ export const DelhiTraffic: React.FC<{ isNight: boolean }> = ({ isNight }) => {
 
       {/* Distinct Street Commuters (casual-woman.glb & man-in-streetwear.glb) */}
       {EXTRA_STREET_COMMUTERS.map((c) => (
-        <group key={c.id} position={[c.x, 0, c.z]} rotation={[0, c.yaw, 0]}>
+        <group key={c.id} position={[c.x, 0.02, c.z]} rotation={[0, c.yaw, 0]}>
           <GlbPropMesh type={c.prop} castShadow={false} />
         </group>
       ))}

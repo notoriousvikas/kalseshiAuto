@@ -25,6 +25,7 @@ import { CITY_HALF_SIZE, DISTRICTS } from "@/game/config/constants";
 import { RACE_CHECKPOINTS } from "@/game/config/platforms";
 import { soundEngine } from "@/game/audio/soundEngine";
 import { useMultiplayerStore, mpNetRef } from "@/multiplayer/socketClient";
+import { findRoadPath } from "@/game/competitive/roadGraph";
 
 export const GameHUD: React.FC = () => {
   const telemetry = useGameStore((s) => s.telemetry);
@@ -120,6 +121,66 @@ export const GameHUD: React.FC = () => {
   const mapX = ((activePlayerX + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
   const mapZ = ((activePlayerZ + CITY_HALF_SIZE) / (CITY_HALF_SIZE * 2)) * 100;
   const headingDeg = (-telemetry.rotationY * 180) / Math.PI + 180;
+
+  // Resolve current active objective target for A* minimap routing & turn-by-turn guidance
+  let navTargetPos: [number, number, number] | null = null;
+  if (mpRoom && mpMatch && mpRoom.mode === "passenger_showdown" && mpMatch.showdown) {
+    if (mpMatch.showdown.passengerStatus === "waiting") navTargetPos = mpMatch.showdown.pickupPos;
+    else if (mpMatch.showdown.passengerStatus === "onboard") navTargetPos = mpMatch.showdown.dropoffPos;
+  } else if (mpRoom && mpMatch && mpRoom.mode === "dash_race" && mpMatch.checkpoints.length) {
+    const me = mpRoom.players.find((p) => p.id === mpPlayerId);
+    navTargetPos = mpMatch.checkpoints[Math.min(mpMatch.checkpoints.length - 1, me?.cpIdx ?? 0)].pos;
+  } else if (mode === "passenger_showdown" && compSnap.active) {
+    if (compSnap.passengerStatus === "waiting") navTargetPos = compSnap.pickupPos;
+    else if (compSnap.passengerStatus === "onboard") navTargetPos = compSnap.dropoffPos;
+  } else if (mode === "dash_race" && compSnap.active) {
+    navTargetPos = compSnap.nextCpPos;
+  } else if (mode === "kalesh_race") {
+    navTargetPos = RACE_CHECKPOINTS[Math.min(5, raceCheckpointIndex)].pos;
+  } else if (activeRide) {
+    navTargetPos = activeRide.status === "to_pickup" ? activeRide.pickupPos : activeRide.dropoffPos;
+  }
+
+  const inHubNav = Math.abs(activePlayerX) <= 170 && Math.abs(activePlayerZ) <= 170;
+  const hubRoutePts = useMemo(() => {
+    if (!navTargetPos || !inHubNav || Math.abs(navTargetPos[0]) > 170 || Math.abs(navTargetPos[2]) > 170) {
+      return null;
+    }
+    return findRoadPath(activePlayerX, activePlayerZ, navTargetPos[0], navTargetPos[2]);
+  }, [
+    inHubNav,
+    navTargetPos?.[0],
+    navTargetPos?.[2],
+    Math.round(activePlayerX / 6),
+    Math.round(activePlayerZ / 6),
+  ]);
+
+  let turnHint: string | null = null;
+  if (navTargetPos && !isOnFoot) {
+    const dist = Math.hypot(navTargetPos[0] - activePlayerX, navTargetPos[2] - activePlayerZ);
+    if (dist < 18) {
+      turnHint = "● Destination ahead";
+    } else {
+      const nextPt = hubRoutePts && hubRoutePts.length > 0 ? hubRoutePts[0] : [navTargetPos[0], navTargetPos[2]];
+      const desiredYaw = Math.atan2(nextPt[0] - activePlayerX, nextPt[1] - activePlayerZ);
+      const diff = ((desiredYaw - telemetry.rotationY + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      if (Math.abs(diff) < 0.45) turnHint = `↑ Straight • ${Math.round(dist)}m`;
+      else if (Math.abs(diff) > 2.35) turnHint = `↻ U-turn • ${Math.round(dist)}m`;
+      else if (diff > 0) turnHint = `← Turn left • ${Math.round(dist)}m`;
+      else turnHint = `→ Turn right • ${Math.round(dist)}m`;
+    }
+  }
+
+  const camLabel =
+    cameraMode === "close_chase"
+      ? "CLOSE"
+      : cameraMode === "wide_chase"
+      ? "WIDE"
+      : cameraMode === "first_person"
+      ? "CAB"
+      : cameraMode === "front_view"
+      ? "FRONT"
+      : "CHASE";
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6 select-none">
@@ -237,14 +298,15 @@ export const GameHUD: React.FC = () => {
         {/* Top-Right: Minimap + Camera & Pause Controls */}
         <div className="flex items-start gap-3">
           {showMinimap && (
-            <button
-              onClick={() => {
-                soundEngine.playMenuClick();
-                setActiveModal("map");
-              }}
-              className="pointer-events-auto relative w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-rickshaw-navy/90 border-2 border-rickshaw-teal/70 hover:border-rickshaw-yellow overflow-hidden shadow-xl backdrop-blur-md transition-colors"
-              title="Open Full Delhi Map (M)"
-            >
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                onClick={() => {
+                  soundEngine.playMenuClick();
+                  setActiveModal("map");
+                }}
+                className="pointer-events-auto relative w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-rickshaw-navy/90 border-2 border-rickshaw-teal/70 hover:border-rickshaw-yellow overflow-hidden shadow-xl backdrop-blur-md transition-colors"
+                title="Open Full Delhi Map (M)"
+              >
               {activePlayerX < -6500 && rgData ? (
                 <svg viewBox={`${activePlayerX - 280} ${activePlayerZ - 280} 560 560`} className="absolute inset-0 w-full h-full">
                   {rgData.parks.map((pk) => (<polygon key={pk.id} points={pk.pts.map(([x, z]) => `${x},${z}`).join(" ")} fill="#166534" opacity="0.9" />))}
@@ -410,6 +472,24 @@ export const GameHUD: React.FC = () => {
                       </React.Fragment>
                     ))}
                   </div>
+                  {/* Real Road-Network A* Route Polyline on South City Hub Minimap */}
+                  {hubRoutePts && hubRoutePts.length > 0 && (
+                    <svg
+                      viewBox={`${-CITY_HALF_SIZE} ${-CITY_HALF_SIZE} ${CITY_HALF_SIZE * 2} ${CITY_HALF_SIZE * 2}`}
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      <polyline
+                        points={`${activePlayerX},${activePlayerZ} ${hubRoutePts.map(([px, pz]) => `${px},${pz}`).join(" ")}`}
+                        fill="none"
+                        stroke="#22D3EE"
+                        strokeWidth="8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeDasharray="10 7"
+                        opacity="0.9"
+                      />
+                    </svg>
+                  )}
                   {/* Active Ride, Race Checkpoint, or Competitive / MP Showdown/Dash Target Dot */}
                   {(activeRide || mode === "kalesh_race" || (isCompetitive && compSnap.active) || (mpRoom && mpMatch)) && (() => {
                     let tPos: [number, number, number] | null = null;
@@ -521,6 +601,12 @@ export const GameHUD: React.FC = () => {
                 MAP [M]
               </span>
             </button>
+              {turnHint && (
+                <div className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/50 text-[10px] font-bold text-cyan-200 shadow-lg whitespace-nowrap">
+                  {turnHint}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="pointer-events-auto flex flex-col gap-2">
@@ -533,6 +619,17 @@ export const GameHUD: React.FC = () => {
               title="Menu / Settings / Controls (Esc)"
             >
               <Pause className="w-5 h-5 text-rickshaw-yellow" />
+            </button>
+            <button
+              onClick={() => {
+                soundEngine.playMenuClick();
+                cycleCamera();
+              }}
+              className="px-2 py-1.5 rounded-xl bg-rickshaw-navy/90 hover:bg-slate-800 border border-white/20 text-white shadow-lg backdrop-blur-md transition-colors flex flex-col items-center gap-0.5"
+              title="Cycle Camera Mode (C)"
+            >
+              <Camera className="w-3.5 h-3.5 text-rickshaw-teal" />
+              <span className="text-[8px] font-extrabold text-slate-300 tracking-wider">{camLabel}</span>
             </button>
           </div>
         </div>

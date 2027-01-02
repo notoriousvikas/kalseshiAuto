@@ -103,19 +103,21 @@ export const DelhiMetro: React.FC<{ castShadows: boolean; isNight: boolean }> = 
   });
 
   const concreteTex = textures?.concreteViaductMap ?? null;
+  const concreteNorm = textures?.concreteNormal ?? null;
+  const concreteNormScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
 
   return (
     <group>
       {/* Box-Girder Spine Underneath Elevated Viaduct */}
       <mesh position={[0, 7.62, 0]} castShadow={castShadows} receiveShadow>
         <boxGeometry args={[3.4, 0.72, 316]} />
-        <meshStandardMaterial map={concreteTex} color="#A6ACB5" roughness={0.92} />
+        <meshStandardMaterial map={concreteTex} normalMap={concreteNorm} normalScale={concreteNormScale} color="#A6ACB5" roughness={0.9} />
       </mesh>
 
       {/* Main Elevated Viaduct Deck along X=0 */}
       <mesh position={[0, 8.28, 0]} castShadow={castShadows} receiveShadow>
         <boxGeometry args={[5.6, 0.62, 320]} />
-        <meshStandardMaterial map={concreteTex} color="#B4BAC2" roughness={0.88} />
+        <meshStandardMaterial map={concreteTex} normalMap={concreteNorm} normalScale={concreteNormScale} color="#B4BAC2" roughness={0.86} />
       </mesh>
 
       {/* Viaduct Side Noise-Barrier Parapets + Blue Metro Trim */}

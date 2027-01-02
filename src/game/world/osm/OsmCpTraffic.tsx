@@ -9,6 +9,7 @@ import { CharacterId } from "@/game/characters/characterCatalog";
 import { devTelemetryRef } from "@/game/optimization/devTelemetry";
 import { useGameStore } from "@/stores/useGameStore";
 import { useCpOsmData } from "./cpMapData";
+import { smoothRoadPolyline } from "./roadSpline";
 
 interface LoopAgent {
   id: string;
@@ -86,6 +87,11 @@ function sampleLoop(
   };
 }
 
+function lerpAngle(a: number, b: number, t: number): number {
+  const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * t;
+}
+
 const _euler = new THREE.Euler();
 const _quat = new THREE.Quaternion();
 
@@ -97,9 +103,11 @@ export const OsmCpTraffic: React.FC<{ isNight: boolean }> = ({ isNight }) => {
 
   const loops = useMemo(() => {
     if (!data) return null;
-    const innerPts = data.trafficLoops.innerCircle?.pts ?? [];
-    const outerPts = data.trafficLoops.outerCircle?.pts ?? [];
-    if (innerPts.length < 4 || outerPts.length < 4) return null;
+    const rawInner = data.trafficLoops.innerCircle?.pts ?? [];
+    const rawOuter = data.trafficLoops.outerCircle?.pts ?? [];
+    if (rawInner.length < 4 || rawOuter.length < 4) return null;
+    const innerPts = smoothRoadPolyline(rawInner, true);
+    const outerPts = smoothRoadPolyline(rawOuter, true);
     return {
       innerCircle: { pts: innerPts, ...computeCumulativeLengths(innerPts) },
       outerCircle: { pts: outerPts, ...computeCumulativeLengths(outerPts) },
@@ -154,7 +162,7 @@ export const OsmCpTraffic: React.FC<{ isNight: boolean }> = ({ isNight }) => {
       a.s = nextS;
       a.worldX = pose.x;
       a.worldZ = pose.z;
-      a.yaw = pose.yaw;
+      a.yaw = lerpAngle(a.yaw, pose.yaw, Math.min(1, dt * 8.5));
 
       const vis = visRefs.current[i];
       if (vis) vis.visible = Math.hypot(pose.x - playerPos[0], pose.z - playerPos[2]) < 210;

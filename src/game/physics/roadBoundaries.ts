@@ -11,9 +11,13 @@
  * - Road dividers, planters, metro pillar bases & empty background ground
  */
 import { ROAD_COORDS, ROAD_WIDTH } from "@/game/config/constants";
+import { isClosedPolyline, smoothRoadPolyline } from "@/game/world/osm/roadSpline";
 import type { OsmDataset } from "@/game/world/osm/types";
 
 export const HUB_ROAD_HALF_WIDTH = ROAD_WIDTH / 2; // 7.0m — matches painted curb line 1:1
+export const HUB_BLOCK_CENTERS = [-84, -28, 28, 84] as const;
+export const HUB_BLOCK_HALF = 21.0; // 42x42m city blocks between ROAD_COORDS
+export const HUB_BLOCK_CORNER_RADIUS = 5.5; // Shared rounded intersection fillet radius!
 const CELL_SIZE = 32;
 const NON_DRIVABLE_HW = new Set(["pedestrian", "footway", "path", "steps", "cycleway"]);
 
@@ -89,9 +93,11 @@ export function registerOsmRoadDataset(districtKey: string, data: OsmDataset): v
   for (let i = 0; i < data.roads.length; i++) {
     const r = data.roads[i];
     if (NON_DRIVABLE_HW.has(r.highway)) continue;
-    // Match visual ribbon half-width closely so curb edges align 1:1 with visible asphalt!
+    // Register EXACT same Catmull-Rom smoothed spline points rendered visually (zero curve drift & no fake chords!)
+    const closed = isClosedPolyline(r.pts);
+    const smoothed = smoothRoadPolyline(r.pts, closed);
     const hw = Math.max(3.6, (r.width || 7.5) * 0.5);
-    addPolyline(r.pts, hw);
+    addPolyline(smoothed, hw);
   }
 }
 
@@ -168,6 +174,47 @@ function querySouthHub(x: number, z: number): RoadBoundaryQuery {
     return { onRoad: true, distSigned: Math.abs(x - 112) - 8.2, nx: x > 112 ? -1 : 1, nz: 0, nearestX: x, nearestZ: z };
   }
 
+  // Exact rounded-box SDF check for all 16 South City Hub blocks (matches 5.5m curved corner curbs 1:1!)
+  const inner = HUB_BLOCK_HALF - HUB_BLOCK_CORNER_RADIUS; // 15.5
+  for (let bi = 0; bi < HUB_BLOCK_CENTERS.length; bi++) {
+    const bx = HUB_BLOCK_CENTERS[bi];
+    if (Math.abs(x - bx) > HUB_BLOCK_HALF) continue;
+    for (let bj = 0; bj < HUB_BLOCK_CENTERS.length; bj++) {
+      const bz = HUB_BLOCK_CENTERS[bj];
+      const lx = x - bx;
+      const lz = z - bz;
+      if (Math.abs(lz) > HUB_BLOCK_HALF) continue;
+      const qx = Math.abs(lx) - inner;
+      const qz = Math.abs(lz) - inner;
+      const ox = Math.max(qx, 0);
+      const oz = Math.max(qz, 0);
+      const extD = Math.hypot(ox, oz);
+      const sdf = extD + Math.min(Math.max(qx, qz), 0) - HUB_BLOCK_CORNER_RADIUS;
+      if (sdf < 0) {
+        // Vehicle point penetrated inside rounded sidewalk/building block -> push straight along arc normal!
+        let nx = 0;
+        let nz = 0;
+        if (extD > 0.001) {
+          nx = (lx >= 0 ? ox : -ox) / extD;
+          nz = (lz >= 0 ? oz : -oz) / extD;
+        } else if (qx > qz) {
+          nx = lx >= 0 ? 1 : -1;
+        } else {
+          nz = lz >= 0 ? 1 : -1;
+        }
+        const pen = -sdf;
+        return {
+          onRoad: false,
+          distSigned: pen,
+          nx,
+          nz,
+          nearestX: x + nx * pen,
+          nearestZ: z + nz * pen,
+        };
+      }
+    }
+  }
+
   // Exact distance to nearest N-S or E-W road corridor (ROAD_COORDS = -112..112, length ±162m)
   let bestSigned = Infinity;
   let bestNx = 0;
@@ -207,6 +254,62 @@ function querySouthHub(x: number, z: number): RoadBoundaryQuery {
       bestNz = distEW > 0.001 ? -ez * inv : 0;
       bestRx = clampedX + (distEW > 0.001 ? ex * inv * Math.min(distEW, HUB_ROAD_HALF_WIDTH) : 0);
       bestRz = rc + (distEW > 0.001 ? ez * inv * Math.min(distEW, HUB_ROAD_HALF_WIDTH) : 0);
+    }
+  }
+
+  // Smooth rounded intersection aprons: if inside corner fillet band between straight road edges,
+  // it's valid drivable asphalt (we already rejected penetration into rounded blocks above!)
+  if (bestSigned > 0 && Math.abs(x) <= 105 && Math.abs(z) <= 105) {
+    return { onRoad: true, distSigned: -0.1, nx: 0, nz: 0, nearestX: x, nearestZ: z };
+  }
+
+  // Smooth outer ring road straight spans (±148, |coord| <= 122)
+  for (const sign of [-1, 1] as const) {
+    const rx = sign * 148;
+    const cz = Math.max(-122, Math.min(122, z));
+    const dx = x - rx;
+    const dz = z - cz;
+    const dNS = Math.hypot(dx, dz);
+    const sNS = dNS - HUB_ROAD_HALF_WIDTH;
+    if (sNS < bestSigned) {
+      bestSigned = sNS;
+      const inv = dNS > 0.001 ? 1 / dNS : 0;
+      bestNx = dNS > 0.001 ? -dx * inv : 0;
+      bestNz = dNS > 0.001 ? -dz * inv : 0;
+      bestRx = rx + (dNS > 0.001 ? dx * inv * Math.min(dNS, HUB_ROAD_HALF_WIDTH) : 0);
+      bestRz = cz + (dNS > 0.001 ? dz * inv * Math.min(dNS, HUB_ROAD_HALF_WIDTH) : 0);
+    }
+
+    const rz = sign * 148;
+    const cx = Math.max(-122, Math.min(122, x));
+    const ex = x - cx;
+    const ez = z - rz;
+    const dEW = Math.hypot(ex, ez);
+    const sEW = dEW - HUB_ROAD_HALF_WIDTH;
+    if (sEW < bestSigned) {
+      bestSigned = sEW;
+      const inv = dEW > 0.001 ? 1 / dEW : 0;
+      bestNx = dEW > 0.001 ? -ex * inv : 0;
+      bestNz = dEW > 0.001 ? -ez * inv : 0;
+      bestRx = cx + (dEW > 0.001 ? ex * inv * Math.min(dEW, HUB_ROAD_HALF_WIDTH) : 0);
+      bestRz = rz + (dEW > 0.001 ? ez * inv * Math.min(dEW, HUB_ROAD_HALF_WIDTH) : 0);
+    }
+  }
+
+  // Smooth outer ring road quadrant corners (centered ±122, ±122, radius 26m, width 14m)
+  if (Math.abs(x) > 122 && Math.abs(z) > 122) {
+    const cx = x > 0 ? 122 : -122;
+    const cz = z > 0 ? 122 : -122;
+    const dArc = Math.hypot(x - cx, z - cz);
+    const sArc = Math.abs(dArc - 26) - HUB_ROAD_HALF_WIDTH;
+    if (sArc < bestSigned) {
+      bestSigned = sArc;
+      const signIn = dArc > 26 ? -1 : 1;
+      const inv = dArc > 0.01 ? 1 / dArc : 0;
+      bestNx = (x - cx) * inv * signIn;
+      bestNz = (z - cz) * inv * signIn;
+      bestRx = cx + (x - cx) * inv * Math.max(26 - HUB_ROAD_HALF_WIDTH, Math.min(26 + HUB_ROAD_HALF_WIDTH, dArc));
+      bestRz = cz + (z - cz) * inv * Math.max(26 - HUB_ROAD_HALF_WIDTH, Math.min(26 + HUB_ROAD_HALF_WIDTH, dArc));
     }
   }
 

@@ -302,6 +302,47 @@ class SoundEngine {
     osc.stop(now + 0.08);
   }
 
+  public playIndicatorTick(high: boolean): void {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(high ? 1150 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(high ? 520 : 420, now + 0.025);
+    gain.gain.setValueAtTime(0.032 * this.sfxVol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
+  public playEngineStart(): void {
+    if (!this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(34, now);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.34);
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 320;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11 * this.sfxVol, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
+
   public playFootstep(surface: string, isRunning = false): void {
     if (!this.enabled) return;
     const ctx = this.ensureContext();

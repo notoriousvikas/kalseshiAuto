@@ -6,6 +6,8 @@ import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { VehicleCustomization, VehicleDamage } from "@/types/game";
 import { useGameStore } from "@/stores/useGameStore";
+import { inputState } from "@/game/controls/inputState";
+import { soundEngine } from "@/game/audio/soundEngine";
 import { RiggedCharacter } from "@/game/vehicles/RiggedCharacter";
 import { CharacterId } from "@/game/characters/characterCatalog";
 
@@ -61,6 +63,103 @@ function createFlushDecalTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Cut out the baked opaque cream windshield triangles inside hero-auto-rickshaw.glb's cloned geometry
+ * by sampling each front-window candidate triangle's UV color on the atlas.
+ * Preserves the exact black rubber gasket, yellow canopy rim, and all other body geometry!
+ */
+function carveOpenWindshieldGeometry(
+  geom: THREE.BufferGeometry,
+  sourceImg: HTMLImageElement | ImageBitmap | HTMLCanvasElement | undefined
+): THREE.BufferGeometry {
+  if (typeof document === "undefined" || !sourceImg) return geom;
+  const idxAttr = geom.getIndex();
+  const posAttr = geom.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const normAttr = geom.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const uvAttr = geom.getAttribute("uv") as THREE.BufferAttribute | undefined;
+  if (!idxAttr || !posAttr || !normAttr || !uvAttr) return geom;
+
+  const w = (sourceImg as HTMLImageElement).width || 512;
+  const h = (sourceImg as HTMLImageElement).height || 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return geom;
+  ctx.drawImage(sourceImg as CanvasImageSource, 0, 0, w, h);
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+
+  const sampleIsOpaqueGlass = (u: number, v: number): boolean => {
+    const px = Math.max(0, Math.min(w - 1, Math.floor((((u % 1) + 1) % 1) * w)));
+    // GLB textures use flipY = false so v=0 is top row
+    const py = Math.max(0, Math.min(h - 1, Math.floor((((v % 1) + 1) % 1) * h)));
+    const p = (py * w + px) * 4;
+    const r = pixels[p];
+    const g = pixels[p + 1];
+    const b = pixels[p + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    // Neutral light grey / off-white glass texels (strictly ignores yellow canopy, green body & black rubber frame!)
+    return sat < 0.28 && lum > 0.44;
+  };
+
+  const outIndices: number[] = [];
+  const src = idxAttr.array;
+  let removed = 0;
+
+  for (let i = 0; i < src.length; i += 3) {
+    const a = src[i];
+    const b = src[i + 1];
+    const c = src[i + 2];
+    const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
+    const cy = (posAttr.getY(a) + posAttr.getY(b) + posAttr.getY(c)) / 3;
+    const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
+    const cnz = (normAttr.getZ(a) + normAttr.getZ(b) + normAttr.getZ(c)) / 3;
+
+    // Remove outer (+Z) cream glass triangles (matched strictly by atlas color so black gasket & yellow canopy stay intact!)
+    if (
+      Math.abs(cx) < 0.42 &&
+      cy > 1.19 &&
+      cy < 1.69 &&
+      cz > 0.7 &&
+      cz < 1.0 &&
+      cnz > 0.55
+    ) {
+      const cu = (uvAttr.getX(a) + uvAttr.getX(b) + uvAttr.getX(c)) / 3;
+      const cv = (uvAttr.getY(a) + uvAttr.getY(b) + uvAttr.getY(c)) / 3;
+      const glassHits =
+        (sampleIsOpaqueGlass(cu, cv) ? 1 : 0) +
+        (sampleIsOpaqueGlass(uvAttr.getX(a), uvAttr.getY(a)) ? 1 : 0) +
+        (sampleIsOpaqueGlass(uvAttr.getX(b), uvAttr.getY(b)) ? 1 : 0) +
+        (sampleIsOpaqueGlass(uvAttr.getX(c), uvAttr.getY(c)) ? 1 : 0);
+      if (glassHits >= 1) {
+        removed++;
+        continue;
+      }
+    }
+    // Remove matching inner (-Z) solid green windshield backing wall right behind the outer cream pane!
+    if (
+      Math.abs(cx) < 0.37 &&
+      cy > 1.21 &&
+      cy < 1.635 &&
+      cz > 0.56 &&
+      cz < 0.99 &&
+      cnz < -0.5
+    ) {
+      removed++;
+      continue;
+    }
+    outIndices.push(a, b, c);
+  }
+
+  if (removed === 0) return geom;
+  const carved = geom.clone();
+  carved.setIndex(outIndices);
+  return carved;
 }
 
 const RECOLOR_TEX_CACHE = new Map<string, THREE.CanvasTexture>();
@@ -245,6 +344,11 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
 
   const brakeLeftMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const brakeRightMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const indFLMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const indFRMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const indRLMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const indRRMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const prevBlinkRef = useRef(false);
   const headlightTargetRef = useRef<THREE.Object3D>(new THREE.Object3D());
   const spotLightRef = useRef<THREE.SpotLight>(null);
   const nitroLeftRef = useRef<THREE.Mesh>(null);
@@ -261,9 +365,10 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
   const bodyHex = customization.bodyColor || "#16A34A";
   const roofHex = customization.roofColor || "#FACC15";
 
-  // Extract original baseColor map image once for live paint/canopy customization
-  const { sceneClone, origMap } = useMemo(() => {
+  // Extract original baseColor map image once + carve open transparent front windshield cutout!
+  const { sceneClone, origMap, carvedGeos } = useMemo(() => {
     const cloned = gltf.scene.clone(true);
+    const createdGeos: THREE.BufferGeometry[] = [];
     let foundMap: THREE.Texture | null = null;
     cloned.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -271,17 +376,22 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
         obj.receiveShadow = true;
         const srcMat = obj.material as THREE.MeshStandardMaterial;
         foundMap = srcMat.map ?? foundMap;
+        const carved = carveOpenWindshieldGeometry(obj.geometry, srcMat.map?.image);
+        if (carved !== obj.geometry) {
+          obj.geometry = carved;
+          createdGeos.push(carved);
+        }
         const mat = castShadow
           ? new THREE.MeshPhysicalMaterial({
               map: srcMat.map,
               normalMap: srcMat.normalMap,
               roughnessMap: srcMat.roughnessMap,
               metalnessMap: srcMat.metalnessMap,
-              roughness: 0.44,
-              metalness: 0.22,
-              clearcoat: 0.42,
-              clearcoatRoughness: 0.30,
-              envMapIntensity: 1.35,
+              roughness: 0.38,
+              metalness: 0.28,
+              clearcoat: 0.58,
+              clearcoatRoughness: 0.24,
+              envMapIntensity: 1.55,
               side: THREE.DoubleSide,
             })
           : new THREE.MeshStandardMaterial({
@@ -297,7 +407,7 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
         obj.material = mat;
       }
     });
-    return { sceneClone: cloned, origMap: foundMap };
+    return { sceneClone: cloned, origMap: foundMap, carvedGeos: createdGeos };
   }, [gltf.scene, castShadow]);
 
   // Apply custom Garage paint/roof recolor dynamically while preserving wear, seams & AO
@@ -323,8 +433,9 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
           obj.material.dispose();
         }
       });
+      carvedGeos.forEach((g) => g.dispose());
     };
-  }, [sceneClone]);
+  }, [sceneClone, carvedGeos]);
 
   const handlebarGeo = useMemo(() => {
     const hbCurve = new THREE.CatmullRomCurve3([
@@ -443,6 +554,25 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
     if (brakeLeftMatRef.current) brakeLeftMatRef.current.emissiveIntensity = brakeIntensity;
     if (brakeRightMatRef.current) brakeRightMatRef.current.emissiveIntensity = brakeIntensity;
 
+    // Live blinking amber turn indicators (steering left/right or [J] hazards + relay click for hero auto!)
+    const isHero = castShadow && !driverCharacterId;
+    const hazardsOn = isHero && inputState.hazards;
+    const wantLeft = hazardsOn || steer > 0.24;
+    const wantRight = hazardsOn || steer < -0.24;
+    const blinkPhase = Math.floor((performance.now() / 360)) % 2 === 0;
+    const leftGlow = wantLeft && blinkPhase ? 3.4 : headlightsActive ? 0.9 : 0.35;
+    const rightGlow = wantRight && blinkPhase ? 3.4 : headlightsActive ? 0.9 : 0.35;
+    if (indFLMatRef.current) indFLMatRef.current.emissiveIntensity = leftGlow;
+    if (indRLMatRef.current) indRLMatRef.current.emissiveIntensity = leftGlow;
+    if (indFRMatRef.current) indFRMatRef.current.emissiveIntensity = rightGlow;
+    if (indRRMatRef.current) indRRMatRef.current.emissiveIntensity = rightGlow;
+    if (isHero && (wantLeft || wantRight) && useGameStore.getState().screen === "playing") {
+      if (blinkPhase !== prevBlinkRef.current) {
+        prevBlinkRef.current = blinkPhase;
+        soundEngine.playIndicatorTick(blinkPhase);
+      }
+    }
+
     const nitro = isNitroRef?.current ?? false;
     const flameScale = nitro ? 0.9 + Math.random() * 0.45 : 0.001;
     if (nitroLeftRef.current) {
@@ -545,17 +675,20 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
         {/* Processed CC0 Bajaj RE auto-rickshaw body (green metal + yellow woven canopy + open cab + seats) */}
         <primitive object={sceneClone} />
 
-        {/* Glossy Reflective Front Glass Windshield Overlay + Wiper Blade */}
-        <group position={[0, 1.44, 0.89]} rotation={[-0.29, 0, 0]}>
+        {/* Glossy Reflective See-Through Front Glass Windshield + Wiper Blade (seated cleanly over carved cutout!) */}
+        <group position={[0, 1.43, 0.85]} rotation={[-0.36, 0, 0]}>
           <mesh>
-            <planeGeometry args={[0.74, 0.49]} />
+            <planeGeometry args={[0.74, 0.48]} />
             <meshPhysicalMaterial
-              color="#CBE7FF"
+              color="#BAE6FD"
               transparent
-              opacity={0.28}
-              roughness={0.06}
-              metalness={0.08}
+              opacity={0.2}
+              roughness={0.04}
+              metalness={0.18}
               clearcoat={1}
+              clearcoatRoughness={0.06}
+              envMapIntensity={1.6}
+              depthWrite={false}
               side={THREE.DoubleSide}
             />
           </mesh>
@@ -593,6 +726,20 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
                   roughness={isCracked ? 0.72 : 0.14}
                 />
               </mesh>
+              {/* Soft Road-Hugging Volumetric Headlight Beam Cone (zero roof bleed!) */}
+              {castShadow && headlightsActive && !isCracked && (
+                <mesh position={[0, -0.44, 3.05]} rotation={[-Math.PI / 2 + 0.14, 0, 0]}>
+                  <coneGeometry args={[0.58, 6.0, 14, 1, true]} />
+                  <meshBasicMaterial
+                    color="#FEF3C7"
+                    transparent
+                    opacity={timeOfDay === "night" ? 0.1 : 0.04}
+                    depthWrite={false}
+                    blending={THREE.AdditiveBlending}
+                    side={THREE.DoubleSide}
+                  />
+                </mesh>
+              )}
             </group>
           );
         })}
@@ -651,13 +798,15 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
             ))}
           </group>
         )}
+        {/* Front Amber Turn Indicators (blink on steer / [J] hazards!) */}
         {[-0.39, 0.39].map((x) => (
           <mesh key={`ind-${x}`} position={[x, 1.045, 0.985]}>
-            <boxGeometry args={[0.072, 0.036, 0.026]} />
+            <boxGeometry args={[0.078, 0.04, 0.028]} />
             <meshStandardMaterial
+              ref={x < 0 ? indFLMatRef : indFRMatRef}
               color="#F59E0B"
-              emissive="#D97706"
-              emissiveIntensity={headlightsActive ? 1.4 : 0.55}
+              emissive="#F59E0B"
+              emissiveIntensity={headlightsActive ? 0.9 : 0.35}
               roughness={0.22}
             />
           </mesh>
@@ -728,6 +877,27 @@ export const AutoRickshawModel: React.FC<AutoRickshawModelProps> = ({
             emissive="#DC2626"
             emissiveIntensity={0.75}
             roughness={0.2}
+          />
+        </mesh>
+        {/* Rear Amber Turn Indicators */}
+        <mesh position={[-0.57, 0.64, -1.316]}>
+          <boxGeometry args={[0.075, 0.068, 0.022]} />
+          <meshStandardMaterial
+            ref={indRLMatRef}
+            color="#F59E0B"
+            emissive="#F59E0B"
+            emissiveIntensity={0.4}
+            roughness={0.22}
+          />
+        </mesh>
+        <mesh position={[0.57, 0.64, -1.316]}>
+          <boxGeometry args={[0.075, 0.068, 0.022]} />
+          <meshStandardMaterial
+            ref={indRRMatRef}
+            color="#F59E0B"
+            emissive="#F59E0B"
+            emissiveIntensity={0.4}
+            roughness={0.22}
           />
         </mesh>
 

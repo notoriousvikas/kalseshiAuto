@@ -31,12 +31,12 @@ const METRO_PILLAR_Z = [-136, -92, -48, 48, 92, 136];
 const SPAWN_SLOTS = [
   { pos: [3.4, 0.08, -14.2], yaw: Math.PI },
   { pos: [-3.4, 0.08, -14.2], yaw: Math.PI },
-  { pos: [3.6, 0.08, -10.0], yaw: Math.PI },
-  { pos: [-3.6, 0.08, -10.0], yaw: Math.PI },
-  { pos: [3.4, 0.08, -5.8], yaw: Math.PI },
+  { pos: [-3.4, 0.08, -9.8], yaw: Math.PI },
+  { pos: [3.4, 0.08, -6.2], yaw: Math.PI },
   { pos: [-3.4, 0.08, -5.8], yaw: Math.PI },
-  { pos: [3.6, 0.08, -18.4], yaw: Math.PI },
-  { pos: [-3.6, 0.08, -18.4], yaw: Math.PI },
+  { pos: [-3.4, 0.08, -18.4], yaw: Math.PI },
+  { pos: [3.4, 0.08, -18.4], yaw: Math.PI },
+  { pos: [3.4, 0.08, -22.6], yaw: Math.PI },
 ];
 
 const SHOWDOWN_STOPS = [
@@ -95,10 +95,42 @@ function isHubExclusion(x, z) {
   return false;
 }
 
+const HUB_BLOCK_CENTERS = [-84, -28, 28, 84];
+const HUB_BLOCK_HALF = 21.0;
+const HUB_BLOCK_CORNER_RADIUS = 5.5;
+
+function isInsideRoundedHubBlock(x, z) {
+  const inner = HUB_BLOCK_HALF - HUB_BLOCK_CORNER_RADIUS;
+  for (const bx of HUB_BLOCK_CENTERS) {
+    if (Math.abs(x - bx) > HUB_BLOCK_HALF) continue;
+    for (const bz of HUB_BLOCK_CENTERS) {
+      if (Math.abs(z - bz) > HUB_BLOCK_HALF) continue;
+      const qx = Math.abs(x - bx) - inner;
+      const qz = Math.abs(z - bz) - inner;
+      const d = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - HUB_BLOCK_CORNER_RADIUS;
+      if (d < -0.35) return true; // Match client rounded block fillet with minor network float tolerance
+    }
+  }
+  return false;
+}
+
 function isOnHubRoad(x, z) {
   if (isHubExclusion(x, z)) return false;
+  if (isInsideRoundedHubBlock(x, z)) return false;
   if (Math.abs(x) <= 8.0 && z <= -155 && z >= -184) return true;
   if (Math.abs(x - 112) <= 8.5 && z >= 155 && z <= 184) return true;
+  // Smooth rounded intersection aprons inside the 5x5 grid
+  if (Math.abs(x) <= 105 && Math.abs(z) <= 105) return true;
+  // Smooth outer ring road straight spans (±148) & quadrant corners (±122, ±122, r=26m)
+  if ((Math.abs(Math.abs(x) - 148) <= HUB_ROAD_HALF_W && Math.abs(z) <= 123) ||
+      (Math.abs(Math.abs(z) - 148) <= HUB_ROAD_HALF_W && Math.abs(x) <= 123)) {
+    return true;
+  }
+  if (Math.abs(x) > 122 && Math.abs(z) > 122) {
+    const cx = x > 0 ? 122 : -122;
+    const cz = z > 0 ? 122 : -122;
+    if (Math.abs(Math.hypot(x - cx, z - cz) - 26) <= HUB_ROAD_HALF_W) return true;
+  }
   for (const rc of ROAD_COORDS) {
     if (Math.abs(x - rc) <= HUB_ROAD_HALF_W && Math.abs(z) <= 163) return true;
     if (Math.abs(z - rc) <= HUB_ROAD_HALF_W && Math.abs(x) <= 163) return true;

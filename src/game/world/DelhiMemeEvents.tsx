@@ -19,7 +19,12 @@ export const DelhiMemeEvents: React.FC = () => {
   const isNight = useGameStore((s) => s.settings.timeOfDay === "night");
 
   useEffect(() => {
-    if (screen !== "playing" || mode === "kalesh_race") return;
+    if (
+      screen !== "playing" ||
+      mode === "kalesh_race" ||
+      mode === "passenger_showdown" ||
+      mode === "dash_race"
+    ) return;
 
     const timer = setInterval(() => {
       const s = useGameStore.getState();
@@ -79,7 +84,7 @@ export const DelhiMemeEvents: React.FC = () => {
         label: chosen.label,
       });
       memeAudioEngine.trigger("traffic_jam", undefined, chosen.line);
-    }, 24000);
+    }, 45000);
 
     return () => clearInterval(timer);
   }, [screen, mode, setActiveMemeEvent, updateSettings]);

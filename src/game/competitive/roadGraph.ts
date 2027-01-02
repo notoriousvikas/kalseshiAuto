@@ -133,11 +133,11 @@ export function findRoadPath(
  * Player sits in front-center pole row (clear straight shot down x=0 boulevard facing -Z).
  */
 export const COMPETITIVE_SPAWN_GRID: Array<{ pos: [number, number, number]; yaw: number }> = [
-  { pos: [3.4, 0.08, -14.2], yaw: Math.PI },   // Slot 0: Player (clear right lane, misses x=0 metro pillar!)
-  { pos: [-3.4, 0.08, -14.2], yaw: Math.PI },  // Slot 1: Raju (clear left lane)
-  { pos: [3.6, 0.08, -10.0], yaw: Math.PI },   // Slot 2: Bunty (rear right lane)
-  { pos: [-3.6, 0.08, -10.0], yaw: Math.PI },  // Slot 3: Meera (rear left lane)
-  { pos: [3.4, 0.08, -5.8], yaw: Math.PI },    // Slot 4: Vikram (back right lane, clear of [0,0] fountain!)
+  { pos: [3.4, 0.08, -14.2], yaw: Math.PI },   // Slot 0: Player (clear right lane, unobstructed chase camera at z≈-8.9)
+  { pos: [-3.4, 0.08, -14.2], yaw: Math.PI },  // Slot 1: Raju (parallel left lane)
+  { pos: [-3.4, 0.08, -9.8], yaw: Math.PI },   // Slot 2: Bunty (rear left lane — clear of player camera sightline)
+  { pos: [3.4, 0.08, -6.2], yaw: Math.PI },    // Slot 3: Meera (rear right lane behind camera, clear of [0,0] fountain)
+  { pos: [-3.4, 0.08, -5.8], yaw: Math.PI },   // Slot 4: Vikram (back left lane, clear of [0,0] fountain)
 ];
 
 /** Curated road-aligned pickup & drop-off stops guaranteed clear of buildings & pillars */

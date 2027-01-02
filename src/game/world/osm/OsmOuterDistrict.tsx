@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { getPbrTextures } from "@/game/world/pbrTextures";
 import { registerOsmRoadDataset } from "@/game/physics/roadBoundaries";
+import { buildRoadCenterlines, buildSmoothRoadRibbon } from "./roadSpline";
 import { RealisticFoliage } from "@/game/world/RealisticFoliage";
 import { GlbPropMesh } from "@/game/world/GlbPropMesh";
 import { GlbVehicleMesh, GlbVehicleType, VEHICLE_SPECS } from "@/game/vehicles/GlbVehicleMesh";
@@ -398,24 +399,26 @@ export const OsmOuterDistrict: React.FC<{
   const roadGeos = useMemo(() => {
     if (!data) return null;
     const buckets: Record<"major" | "minor", THREE.BufferGeometry[]> = { major: [], minor: [] };
-    for (const r of data.roads as OsmRoad[]) {
+    for (let ri = 0; ri < data.roads.length; ri++) {
+      const r = data.roads[ri] as OsmRoad;
       const layer =
         r.highway === "primary" || r.highway === "secondary" || r.highway === "trunk"
           ? "major"
           : "minor";
-      const g = buildRoadRibbon(r.pts, r.width, layer === "major" ? 0.022 : 0.016);
+      const micro = (ri % 12) * 0.0014;
+      const g = buildSmoothRoadRibbon(r.pts, r.width, (layer === "major" ? 0.028 : 0.017) + micro * 0.6);
       if (g) buckets[layer].push(g);
     }
     const major = buckets.major.length ? mergeGeometries(buckets.major, false) : null;
     const minor = buckets.minor.length ? mergeGeometries(buckets.minor, false) : null;
-    const stripes = buildCenterlines(data.roads as OsmRoad[]);
+    const stripes = buildRoadCenterlines(data.roads as OsmRoad[], 9.0, 0.056, 0.052);
     [...buckets.major, ...buckets.minor].forEach((g) => g.dispose());
     return { major, minor, stripes };
   }, [data]);
 
   const parkGeo = useMemo(() => {
     if (!data) return null;
-    const geos = data.parks.map((pk) => buildPolygonGeo(pk.pts, 0.036)).filter(Boolean) as THREE.BufferGeometry[];
+    const geos = data.parks.map((pk) => buildPolygonGeo(pk.pts, 0.044)).filter(Boolean) as THREE.BufferGeometry[];
     const merged = geos.length ? mergeGeometries(geos, false) : null;
     geos.forEach((g) => g.dispose());
     return merged;
@@ -535,7 +538,7 @@ export const OsmOuterDistrict: React.FC<{
 
           {roadGeos?.major && (
             <mesh geometry={roadGeos.major} receiveShadow>
-              <meshStandardMaterial map={dTex.asphalt} color="#3F4652" roughness={isRain ? 0.2 : 0.9} side={THREE.DoubleSide} />
+              <meshStandardMaterial map={dTex.asphalt} color="#3F4652" roughness={isRain ? 0.2 : 0.9} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} side={THREE.DoubleSide} />
             </mesh>
           )}
           {roadGeos?.minor && (
@@ -545,7 +548,7 @@ export const OsmOuterDistrict: React.FC<{
           )}
           {roadGeos?.stripes && (
             <mesh geometry={roadGeos.stripes}>
-              <meshBasicMaterial color="#EAB308" side={THREE.DoubleSide} />
+              <meshBasicMaterial color="#EAB308" polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} side={THREE.DoubleSide} />
             </mesh>
           )}
           {parkGeo && (

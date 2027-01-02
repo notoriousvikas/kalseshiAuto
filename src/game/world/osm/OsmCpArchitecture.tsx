@@ -691,31 +691,31 @@ export const OsmCpArchitecture: React.FC<OsmCpArchitectureProps> = ({
       ))}
 
       {/* Georgian Colonial Tuscan Columns (3 InstancedMesh draw calls for all 57 curved CP blocks!) */}
-      <instancedMesh ref={colPlinthRef} args={[undefined, undefined, archData.colPositions.length]}>
+      <instancedMesh ref={colPlinthRef} args={[undefined, undefined, archData.colPositions.length]} frustumCulled={false}>
         <boxGeometry args={[0.74, 0.56, 0.74]} />
         <meshStandardMaterial color="#DBD3C2" roughness={0.8} />
       </instancedMesh>
-      <instancedMesh ref={colShaftRef} args={[undefined, undefined, archData.colPositions.length]}>
+      <instancedMesh ref={colShaftRef} args={[undefined, undefined, archData.colPositions.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.25, 0.3, 3.2, 10]} />
         <meshStandardMaterial color="#F3EEE4" roughness={0.74} />
       </instancedMesh>
-      <instancedMesh ref={colCapRef} args={[undefined, undefined, archData.colPositions.length]}>
+      <instancedMesh ref={colCapRef} args={[undefined, undefined, archData.colPositions.length]} frustumCulled={false}>
         <boxGeometry args={[0.8, 0.28, 0.8]} />
         <meshStandardMaterial color="#DBD3C2" roughness={0.8} />
       </instancedMesh>
 
       {/* Black-and-Gold CP Fascia Band & Rooftop Parapet Coping (2 draw calls!) */}
-      <instancedMesh ref={fasciaRef} args={[undefined, undefined, archData.fasciaEdges.length]}>
+      <instancedMesh ref={fasciaRef} args={[undefined, undefined, archData.fasciaEdges.length]} frustumCulled={false}>
         <boxGeometry args={[1, 0.88, 0.55]} />
         <meshStandardMaterial color="#1B2430" roughness={0.62} />
       </instancedMesh>
-      <instancedMesh ref={parapetRef} args={[undefined, undefined, archData.parapetEdges.length]}>
+      <instancedMesh ref={parapetRef} args={[undefined, undefined, archData.parapetEdges.length]} frustumCulled={false}>
         <boxGeometry args={[1, 0.52, 0.55]} />
         <meshStandardMaterial color="#DED7C8" roughness={0.86} />
       </instancedMesh>
 
       {/* Ground-Floor Illuminated Boutique Shopfronts & Striped Awnings (3 draw calls!) */}
-      <instancedMesh ref={shopRef} args={[undefined, undefined, archData.shopEdges.length]}>
+      <instancedMesh ref={shopRef} args={[undefined, undefined, archData.shopEdges.length]} frustumCulled={false}>
         <boxGeometry args={[1, 2.75, 0.16]} />
         <meshStandardMaterial
           map={shopTex?.map ?? null}
@@ -726,39 +726,39 @@ export const OsmCpArchitecture: React.FC<OsmCpArchitectureProps> = ({
           metalness={0.3}
         />
       </instancedMesh>
-      <instancedMesh ref={awnRedRef} args={[undefined, undefined, archData.awningRedEdges.length]}>
+      <instancedMesh ref={awnRedRef} args={[undefined, undefined, archData.awningRedEdges.length]} frustumCulled={false}>
         <boxGeometry args={[1, 0.08, 1.55]} />
         <meshStandardMaterial map={shopTex?.awningRed ?? null} roughness={0.85} />
       </instancedMesh>
-      <instancedMesh ref={awnTealRef} args={[undefined, undefined, archData.awningTealEdges.length]}>
+      <instancedMesh ref={awnTealRef} args={[undefined, undefined, archData.awningTealEdges.length]} frustumCulled={false}>
         <boxGeometry args={[1, 0.08, 1.55]} />
         <meshStandardMaterial map={shopTex?.awningTeal ?? null} roughness={0.85} />
       </instancedMesh>
 
       {/* Rooftop Ribbed Sintex Water Tanks, Staircase Mumties & Split AC Condensers (3 draw calls!) */}
-      <instancedMesh ref={tankRef} args={[undefined, undefined, archData.tanks.length]}>
+      <instancedMesh ref={tankRef} args={[undefined, undefined, archData.tanks.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.72, 0.72, 1.4, 10]} />
         <meshStandardMaterial color="#111827" roughness={0.55} />
       </instancedMesh>
-      <instancedMesh ref={mumtyRef} args={[undefined, undefined, archData.mumties.length]}>
+      <instancedMesh ref={mumtyRef} args={[undefined, undefined, archData.mumties.length]} frustumCulled={false}>
         <boxGeometry args={[2.8, 2.1, 2.6]} />
         <meshStandardMaterial color="#D6CFC2" roughness={0.86} />
       </instancedMesh>
-      <instancedMesh ref={acRef} args={[undefined, undefined, archData.acs.length]}>
+      <instancedMesh ref={acRef} args={[undefined, undefined, archData.acs.length]} frustumCulled={false}>
         <boxGeometry args={[0.92, 0.64, 0.36]} />
         <meshStandardMaterial color="#D6D3CE" roughness={0.72} metalness={0.2} />
       </instancedMesh>
 
       {/* Curved Inner & Outer Circle Streetlights + Night Pools */}
-      <instancedMesh ref={lampPoleRef} args={[undefined, undefined, archData.lightPoles.length]}>
+      <instancedMesh ref={lampPoleRef} args={[undefined, undefined, archData.lightPoles.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.07, 0.11, 6.0, 8]} />
         <meshStandardMaterial color="#334155" metalness={0.68} roughness={0.38} />
       </instancedMesh>
-      <instancedMesh ref={lampArmRef} args={[undefined, undefined, archData.lightPoles.length]}>
+      <instancedMesh ref={lampArmRef} args={[undefined, undefined, archData.lightPoles.length]} frustumCulled={false}>
         <boxGeometry args={[0.16, 0.1, 1.25]} />
         <meshStandardMaterial color="#475569" metalness={0.6} roughness={0.36} />
       </instancedMesh>
-      <instancedMesh ref={lampHeadRef} args={[undefined, undefined, archData.lightPoles.length]}>
+      <instancedMesh ref={lampHeadRef} args={[undefined, undefined, archData.lightPoles.length]} frustumCulled={false}>
         <boxGeometry args={[0.28, 0.08, 0.42]} />
         <meshBasicMaterial color={isNight ? "#FEF08A" : "#E2E8F0"} />
       </instancedMesh>
@@ -785,15 +785,15 @@ export const OsmCpArchitecture: React.FC<OsmCpArchitectureProps> = ({
           ))}
 
       {/* Central Park Perimeter Bollards & Municipal Bins */}
-      <instancedMesh ref={bollardRef} args={[undefined, undefined, archData.bollards.length]}>
+      <instancedMesh ref={bollardRef} args={[undefined, undefined, archData.bollards.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.08, 0.1, 0.72, 8]} />
         <meshStandardMaterial color="#27303C" metalness={0.72} roughness={0.36} />
       </instancedMesh>
-      <instancedMesh ref={binGreenRef} args={[undefined, undefined, archData.bins.length]}>
+      <instancedMesh ref={binGreenRef} args={[undefined, undefined, archData.bins.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.2, 0.17, 0.84, 8]} />
         <meshStandardMaterial color="#1E6B3A" roughness={0.68} />
       </instancedMesh>
-      <instancedMesh ref={binBlueRef} args={[undefined, undefined, archData.bins.length]}>
+      <instancedMesh ref={binBlueRef} args={[undefined, undefined, archData.bins.length]} frustumCulled={false}>
         <cylinderGeometry args={[0.2, 0.17, 0.84, 8]} />
         <meshStandardMaterial color="#1E4D8A" roughness={0.68} />
       </instancedMesh>

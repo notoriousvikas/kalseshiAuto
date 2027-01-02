@@ -55,7 +55,25 @@ export const GameRoot: React.FC = () => {
     soundEngine.configure(sfxEnabled, masterVolume, sfxVolume, ambienceVolume);
     soundEngine.updateAmbience(screen === "playing", weather === "rain");
     memeAudioEngine.configure(sfxEnabled, memeVoiceEnabled, masterVolume, sfxVolume, audioPack);
+    if (screen === "playing") {
+      soundEngine.playEngineStart();
+    }
   }, [sfxEnabled, memeVoiceEnabled, masterVolume, sfxVolume, ambienceVolume, audioPack, screen, weather]);
+
+  // Auto-pause single-player cleanly on tab switch (never pauses live multiplayer matches!)
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden) return;
+      const state = useGameStore.getState();
+      if (state.screen === "playing" && !useMultiplayerStore.getState().room) {
+        soundEngine.stopEngine();
+        memeAudioEngine.stopActiveClip();
+        state.pauseGame();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   useEffect(() => {
     memeAudioEngine.setSubtitleListener((item) => {

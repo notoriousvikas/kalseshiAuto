@@ -259,7 +259,7 @@ export const useGameStore = create<GameState>()(
 
       settings: {
         graphics: "medium",
-        timeOfDay: "sunset",
+        timeOfDay: "day",
         weather: "clear",
         masterVolume: 0.7,
         sfxVolume: 0.85,
@@ -427,9 +427,17 @@ export const useGameStore = create<GameState>()(
       },
 
       cycleCamera: () =>
-        set((state) => ({
-          cameraMode: state.cameraMode === "chase" ? "first_person" : "chase",
-        })),
+        set((state) => {
+          const order: CameraMode[] = [
+            "chase",
+            "close_chase",
+            "wide_chase",
+            "first_person",
+            "front_view",
+          ];
+          const idx = order.indexOf(state.cameraMode);
+          return { cameraMode: order[(idx + 1) % order.length] };
+        }),
 
       setCameraMode: (cameraMode) => set({ cameraMode }),
 
@@ -918,7 +926,7 @@ export const useGameStore = create<GameState>()(
         const s = persistedState as Record<string, unknown>;
         const validChars = new Set(["priya", "vikram", "raju", "babu"]);
         const validGraphics = new Set(["auto", "low", "medium", "high", "ultra"]);
-        const validTimes = new Set(["day", "sunset", "night"]);
+        const validTimes = new Set(["morning", "day", "sunset", "night"]);
         const validWeather = new Set(["clear", "rain"]);
         const validWheelStyles = new Set(["classic", "sport", "desi_gold"]);
         const validHorns = new Set(["classic_peep", "musical", "truck_blast"]);
